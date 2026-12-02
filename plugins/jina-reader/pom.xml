@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.github.lnyo-cly.community</groupId>
+        <artifactId>ai4j-plugins-parent</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>ai4j-plugin-jina-reader</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <name>ai4j-plugin-jina-reader</name>
+    <description>AI4J extension plugin that converts web pages to LLM-friendly Markdown via Jina Reader (works keyless).</description>
+
+    <developers>
+        <developer>
+            <id>cly</id>
+            <name>LnYo-Cly</name>
+            <url>https://github.com/LnYo-Cly</url>
+        </developer>
+    </developers>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-extension-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>junit</groupId>
+            <artifactId>junit</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

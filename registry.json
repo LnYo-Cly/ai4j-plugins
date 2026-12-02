@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "name": "AI4J Official Plugins",
+  "homepage": "https://github.com/LnYo-Cly/ai4j-plugins",
+  "plugins": [
+    {
+      "id": "jina-reader",
+      "name": "Jina Reader",
+      "version": "1.0.0",
+      "tier": "official",
+      "description": "Convert any public http/https web page to clean LLM-friendly Markdown via Jina Reader (works keyless out of the box).",
+      "author": "LnYo-Cly",
+      "tags": ["web", "markdown", "reader", "keyless", "official"],
+      "capabilities": ["tool", "command", "skill", "prompt"],
+      "minAi4j": "2.6.0",
+      "maven": "io.github.lnyo-cly.community:ai4j-plugin-jina-reader:1.0.0",
+      "env": [
+        { "name": "JINA_API_KEY", "required": false, "secret": true, "description": "Optional Jina API key for higher rate limits" }
+      ],
+      "sourceType": "github",
+      "installSource": "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/jina-reader"
+    },
+    {
+      "id": "bocha-search",
+      "name": "Bocha Search (博查搜索)",
+      "version": "1.0.0",
+      "tier": "official",
+      "description": "Bocha AI Web Search optimized for Chinese and global web retrieval with clean summaries and URLs.",
+      "author": "LnYo-Cly",
+      "tags": ["search", "web", "china", "official"],
+      "capabilities": ["tool", "command", "skill", "prompt"],
+      "minAi4j": "2.6.0",
+      "maven": "io.github.lnyo-cly.community:ai4j-plugin-bocha-search:1.0.0",
+      "env": [
+        { "name": "BOCHA_API_KEY", "required": true, "secret": true, "description": "Bocha Search API key from open.bochaai.com" }
+      ],
+      "sourceType": "github",
+      "installSource": "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/bocha-search"
+    },
+    {
+      "id": "tavily-search",
+      "name": "Tavily Search",
+      "version": "1.0.0",
+      "tier": "official",
+      "description": "Tavily AI Search for LLM-ready web and news grounding with direct answers and extracted content.",
+      "author": "LnYo-Cly",
+      "tags": ["search", "web", "news", "official"],
+      "capabilities": ["tool", "command", "skill", "prompt"],
+      "minAi4j": "2.6.0",
+      "maven": "io.github.lnyo-cly.community:ai4j-plugin-tavily-search:1.0.0",
+      "env": [
+        { "name": "TAVILY_API_KEY", "required": true, "secret": true, "description": "Tavily API key from app.tavily.com" }
+      ],
+      "sourceType": "github",
+      "installSource": "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/tavily-search"
+    },
+    {
+      "id": "github-ops",
+      "name": "GitHub Ops",
+      "version": "1.0.0",
+      "tier": "official",
+      "description": "Inspect GitHub repository metadata, open issues, pull requests, and releases (works keyless on public repos).",
+      "author": "LnYo-Cly",
+      "tags": ["github", "devops", "issues", "keyless", "official"],
+      "capabilities": ["tool", "command", "skill", "prompt"],
+      "minAi4j": "2.6.0",
+      "maven": "io.github.lnyo-cly.community:ai4j-plugin-github-ops:1.0.0",
+      "env": [
+        { "name": "GITHUB_TOKEN", "required": false, "secret": true, "description": "Optional token for private repositories and higher rate limits" }
+      ],
+      "sourceType": "github",
+      "installSource": "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/github-ops"
+    },
+    {
+      "id": "dynamic-workflow",
+      "name": "Dynamic Workflow",
+      "version": "1.0.0",
+      "tier": "official",
+      "description": "Host-mediated dynamic workflow orchestration plugin for multi-step scripts and audits.",
+      "author": "LnYo-Cly",
+      "tags": ["workflow", "orchestration", "official"],
+      "capabilities": ["tool", "command", "skill", "prompt"],
+      "minAi4j": "2.6.0",
+      "maven": "io.github.lnyo-cly.community:ai4j-plugin-dynamic-workflow:1.0.0",
+      "env": [],
+      "sourceType": "jar-url",
+      "installSource": "https://repo1.maven.org/maven2/io/github/lnyo-cly/community/ai4j-plugin-dynamic-workflow/1.0.0/ai4j-plugin-dynamic-workflow-1.0.0.jar"
+    },
+    {
+      "id": "you-search",
+      "name": "You.com Search",
+      "version": "1.0.0",
+      "tier": "community",
+      "description": "You.com web search grounding plugin returning titled result snippets and URLs.",
+      "author": "mouse-value-add",
+      "tags": ["search", "web", "community"],
+      "capabilities": ["tool", "command", "skill", "prompt"],
+      "minAi4j": "2.6.0",
+      "maven": "io.github.lnyo-cly.community:ai4j-plugin-you-search:1.0.0",
+      "env": [
+        { "name": "YDC_API_KEY", "required": true, "secret": true, "description": "You.com Search API key" }
+      ],
+      "sourceType": "jar-url",
+      "installSource": "https://repo1.maven.org/maven2/io/github/lnyo-cly/community/ai4j-plugin-you-search/1.0.0/ai4j-plugin-you-search-1.0.0.jar"
+    }
+  ]
+}

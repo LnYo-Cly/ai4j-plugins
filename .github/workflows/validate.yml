@@ -37,3 +37,19 @@ jobs:
 
       - name: Build and test all plugins
         run: mvn -B -ntp verify
+
+      - name: Validate registry.json schema
+        run: |
+          python3 - <<'PYEOF'
+          import json, os
+          data = json.load(open("registry.json", encoding="utf-8"))
+          assert isinstance(data.get("plugins"), list) and len(data["plugins"]) > 0
+          seen = set()
+          for p in data["plugins"]:
+              pid = p["id"]
+              assert pid not in seen, f"Duplicate plugin id: {pid}"
+              seen.add(pid)
+              assert p.get("name") and p.get("version") and p.get("installSource"), f"Incomplete entry: {pid}"
+              assert os.path.isdir(os.path.join("plugins", pid)), f"Missing directory plugins/{pid}"
+          print(f"registry.json OK ({len(seen)} plugins validated)")
+          PYEOF

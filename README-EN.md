@@ -20,10 +20,16 @@ point for users, and no self-managed release pipeline for authors.
 
 ## Plugin index
 
+> AI4J Studio Desktop and the `ai4j` CLI consume [`registry.json`](registry.json) out of the box for one-click browsing and installation, while Java SDK users can add the Maven / Gradle coordinates directly.
+
 | Plugin | Extension id | Tier | Capabilities | Description | Min ai4j | Latest | Maintainer | Status |
 |---|---|---|---|---|---|---|---|---|
-| [dynamic-workflow](plugins/dynamic-workflow) | `dynamic-workflow` | official | tool + command + skill + prompt | Host-mediated dynamic workflow orchestration | 2.4.2 | 0.1.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
-| [you-search](plugins/you-search) | `you-search` | community | tool + command + skill + prompt | You.com web search | 2.4.2 | 0.1.1 | [@mouse-value-add](https://github.com/mouse-value-add) | active |
+| [jina-reader](plugins/jina-reader) | `jina-reader` | official | tool + command + skill + prompt | Convert web pages to clean Markdown (works keyless) | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [bocha-search](plugins/bocha-search) | `bocha-search` | official | tool + command + skill + prompt | Bocha AI Web Search (Chinese & global web retrieval) | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [tavily-search](plugins/tavily-search) | `tavily-search` | official | tool + command + skill + prompt | Tavily AI web & news search | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [github-ops](plugins/github-ops) | `github-ops` | official | tool + command + skill + prompt | Inspect GitHub repos, issues, PRs & releases (keyless for public repos) | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [dynamic-workflow](plugins/dynamic-workflow) | `dynamic-workflow` | official | tool + command + skill + prompt | Host-mediated dynamic workflow orchestration | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [you-search](plugins/you-search) | `you-search` | community | tool + command + skill + prompt | You.com web search | 2.6.0 | 1.0.0 | [@mouse-value-add](https://github.com/mouse-value-add) | active |
 
 > "Min ai4j" is the `ai4j-extension-api` baseline the plugin compiles against — see
 > [Compatibility](#compatibility).

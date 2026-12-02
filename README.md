@@ -19,10 +19,16 @@ Spring Boot starter 只是宿主的几种形态之一，插件必须对任意自
 
 ## 插件目录
 
+> AI4J Studio 桌面端与 `ai4j` CLI 已内置对接根目录 [`registry.json`](registry.json)，打开「插件与技能」即可一键浏览安装；Java SDK 开发者也可通过下方 Maven / Gradle 坐标直接引入。
+
 | 插件 | Extension id | 层级 | 能力 | 说明 | 最低 ai4j | 最新版 | Maintainer | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| [dynamic-workflow](plugins/dynamic-workflow) | `dynamic-workflow` | official | tool + command + skill + prompt | 宿主中介的动态工作流编排 | 2.4.2 | 0.1.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
-| [you-search](plugins/you-search) | `you-search` | community | tool + command + skill + prompt | You.com 网络搜索 | 2.4.2 | 0.1.1 | [@mouse-value-add](https://github.com/mouse-value-add) | active |
+| [jina-reader](plugins/jina-reader) | `jina-reader` | official | tool + command + skill + prompt | 网页正文转 Markdown（免 Key 开箱即用） | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [bocha-search](plugins/bocha-search) | `bocha-search` | official | tool + command + skill + prompt | 博查 AI 联网搜索（中文检索友好） | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [tavily-search](plugins/tavily-search) | `tavily-search` | official | tool + command + skill + prompt | Tavily AI 联网与新闻搜索 | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [github-ops](plugins/github-ops) | `github-ops` | official | tool + command + skill + prompt | GitHub 仓库 / Issue / PR / Release 查询（公开库免 Token） | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [dynamic-workflow](plugins/dynamic-workflow) | `dynamic-workflow` | official | tool + command + skill + prompt | 宿主中介的动态工作流编排 | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [you-search](plugins/you-search) | `you-search` | community | tool + command + skill + prompt | You.com 网络搜索 | 2.6.0 | 1.0.0 | [@mouse-value-add](https://github.com/mouse-value-add) | active |
 
 > 「最低 ai4j」= 插件编译时依赖的 `ai4j-extension-api` 基线，规则见[版本与兼容性](#版本与兼容性)。
 
