@@ -72,6 +72,24 @@
       "installSource": "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/github-ops"
     },
     {
+      "id": "do-anything",
+      "name": "do-anything (跨端测试与 RPA)",
+      "version": "1.0.0",
+      "tier": "official",
+      "description": "Cross-layer E2E verification, hybrid 0-token/AI-heal RPA sessions (Web, Desktop, Android, HTTP, CLI, SQL, Redis), and offline HTML evidence reports powered by do-anything (da).",
+      "author": "LnYo-Cly",
+      "tags": ["rpa", "testing", "browser", "desktop", "android", "e2e", "official"],
+      "capabilities": ["tool", "command", "skill", "prompt"],
+      "minAi4j": "2.6.0",
+      "maven": "io.github.lnyo-cly.community:ai4j-plugin-do-anything:1.0.0",
+      "env": [
+        { "name": "DA_BIN", "required": false, "secret": false, "description": "Optional path to the `da` executable (defaults to `da` on PATH)" },
+        { "name": "DA_MODEL", "required": false, "secret": false, "description": "Optional default model spec for `da session act` and `ai-heal` (e.g. openai:gpt-4o)" }
+      ],
+      "sourceType": "github",
+      "installSource": "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/do-anything"
+    },
+    {
       "id": "dynamic-workflow",
       "name": "Dynamic Workflow",
       "version": "1.0.0",

@@ -28,6 +28,7 @@ point for users, and no self-managed release pipeline for authors.
 | [bocha-search](plugins/bocha-search) | `bocha-search` | official | tool + command + skill + prompt | Bocha AI Web Search (Chinese & global web retrieval) | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [tavily-search](plugins/tavily-search) | `tavily-search` | official | tool + command + skill + prompt | Tavily AI web & news search | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [github-ops](plugins/github-ops) | `github-ops` | official | tool + command + skill + prompt | Inspect GitHub repos, issues, PRs & releases (keyless for public repos) | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [do-anything](plugins/do-anything) | `do-anything` | official | tool + command + skill + prompt | Cross-layer E2E verification & hybrid 0-token/AI-heal RPA (Web, Desktop, Android, HTTP, CLI, SQL, Redis) | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [dynamic-workflow](plugins/dynamic-workflow) | `dynamic-workflow` | official | tool + command + skill + prompt | Host-mediated dynamic workflow orchestration | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [you-search](plugins/you-search) | `you-search` | community | tool + command + skill + prompt | You.com web search | 2.6.0 | 1.0.0 | [@mouse-value-add](https://github.com/mouse-value-add) | active |
 
