@@ -27,6 +27,7 @@ Spring Boot starter 只是宿主的几种形态之一，插件必须对任意自
 | [bocha-search](plugins/bocha-search) | `bocha-search` | official | tool + command + skill + prompt | 博查 AI 联网搜索（中文检索友好） | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [tavily-search](plugins/tavily-search) | `tavily-search` | official | tool + command + skill + prompt | Tavily AI 联网与新闻搜索 | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [github-ops](plugins/github-ops) | `github-ops` | official | tool + command + skill + prompt | GitHub 仓库 / Issue / PR / Release 查询（公开库免 Token） | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
+| [do-anything](plugins/do-anything) | `do-anything` | official | tool + command + skill + prompt | 跨端 E2E 验证与 0-Token / AI-Heal 混合 RPA（Web/桌面/Android/HTTP/CLI/SQL/Redis） | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [dynamic-workflow](plugins/dynamic-workflow) | `dynamic-workflow` | official | tool + command + skill + prompt | 宿主中介的动态工作流编排 | 2.6.0 | 1.0.0 | [@LnYo-Cly](https://github.com/LnYo-Cly) | active |
 | [you-search](plugins/you-search) | `you-search` | community | tool + command + skill + prompt | You.com 网络搜索 | 2.6.0 | 1.0.0 | [@mouse-value-add](https://github.com/mouse-value-add) | active |
 
