@@ -1,0 +1,34 @@
+name: Web Portal Data Extraction (0-Token RPA)
+vars:
+  portal_url: https://portal.example.com/login
+  report_url: https://portal.example.com/reports/daily
+  # Bind credentials via AI4J Studio Schedule credentialBindings or export env vars.
+  username: ${env:PORTAL_USER}
+  password: ${env:PORTAL_PASSWORD}
+steps:
+  - browser.open:
+      url: ${portal_url}
+  - browser.type:
+      role: textbox
+      name: Username
+      text: ${username}
+  - browser.type:
+      role: textbox
+      name: Password
+      text: ${password}
+  - browser.click:
+      role: button
+      name: Sign in
+  - browser.wait:
+      text: Dashboard
+  - browser.open:
+      url: ${report_url}
+  - browser.wait:
+      role: table
+  - browser.read:
+      role: table
+    save:
+      report_table: "$.text"
+    expect:
+      - path: "$.text"
+        exists: true

@@ -1,0 +1,35 @@
+name: Daily Cross-Layer Inspection (HTTP + Web + SQL)
+vars:
+  base_url: http://127.0.0.1:8080
+  health_path: /actuator/health
+  dashboard_path: /dashboard
+  # Inject read-only DB DSN via AI4J Studio Schedule credentialBindings (credential:v1:<id>).
+  db_url: ${env:INSPECTION_DB_URL}
+steps:
+  # 1. API / Backend Health Check
+  - http.request:
+      url: ${base_url}${health_path}
+    expect:
+      - path: "$.status"
+        equals: 200
+  # 2. Browser UI Smoke Check
+  - browser.open:
+      url: ${base_url}${dashboard_path}
+  - browser.wait:
+      role: main
+  - browser.read:
+      role: main
+    save:
+      dashboard_text: "$.text"
+    expect:
+      - path: "$.text"
+        exists: true
+  # 3. Read-Only Database Integrity Check
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(*) AS failed_jobs FROM job_runs WHERE status = 'failed' AND created_at >= CURRENT_DATE
+    expect:
+      - path: "$.row_count"
+        equals: 1
+      - path: "$.rows[0].failed_jobs"
+        equals: 0

@@ -430,6 +430,12 @@ final class DoAnythingClient {
         if ("schema".equals(sub)) {
             return executeRun("{\"mode\":\"schema\"}");
         }
+        if ("template".equals(sub) || "templates".equals(sub)) {
+            return DoAnythingTemplates.executeTemplateCommand(tokens);
+        }
+        if ("record".equals(sub)) {
+            return executeRecordCommand(tokens);
+        }
         if ("run".equals(sub) || "lint".equals(sub)) {
             if (tokens.size() < 2) {
                 return DoAnythingRenderer.renderError(
@@ -552,6 +558,35 @@ final class DoAnythingClient {
                 "do-anything", "unknown_subcommand", "Unknown subcommand '" + sub + "'. Run `/da help` for usage.");
     }
 
+    private static String executeRecordCommand(List<String> tokens) {
+        if (tokens.size() < 2) {
+            return DoAnythingRenderer.renderError(
+                    "do-anything record",
+                    "missing_source",
+                    "Usage: /da record --url <URL> | --from-events <file.jsonl> | --desktop-title <text> [-o out.yaml] [--name \"...\"]");
+        }
+        String bin = resolveBinary();
+        List<String> cmd = new ArrayList<String>();
+        cmd.add(bin);
+        cmd.add("--output");
+        cmd.add("json");
+        cmd.add("record");
+        for (int i = 1; i < tokens.size(); i++) {
+            cmd.add(tokens.get(i));
+        }
+        ExecResult res = commandRunner.run(cmd, null, DEFAULT_TIMEOUT_SEC);
+        if (res.notFound) {
+            return DoAnythingRenderer.renderDoctor(false, bin, null, Collections.<String>emptyList(), res.ioError);
+        }
+        if (res.timedOut) {
+            return DoAnythingRenderer.renderError("do-anything record", "timeout", res.ioError);
+        }
+        if (res.ioError != null) {
+            return DoAnythingRenderer.renderError("do-anything record", "io_error", res.ioError);
+        }
+        return DoAnythingRenderer.renderRecord(res.exitCode, res.stdout, res.stderr);
+    }
+
     private static List<String> detectDrivers(String bin, File workDir) {
         ExecResult schema = commandRunner.run(Arrays.asList(bin, "--output", "json", "schema"), workDir, 15);
         if (schema.exitCode != 0 || schema.notFound || schema.ioError != null) {
@@ -645,7 +680,13 @@ final class DoAnythingClient {
                 if (c == quote) {
                     quote = 0;
                 } else if (c == '\\' && quote == '"' && i + 1 < raw.length()) {
-                    current.append(raw.charAt(++i));
+                    char next = raw.charAt(i + 1);
+                    if (next == '"' || next == '\\') {
+                        current.append(next);
+                        i++;
+                    } else {
+                        current.append(c);
+                    }
                 } else {
                     current.append(c);
                 }
