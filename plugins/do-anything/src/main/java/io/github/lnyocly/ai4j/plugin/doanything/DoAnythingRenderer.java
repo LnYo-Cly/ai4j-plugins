@@ -29,6 +29,8 @@ final class DoAnythingRenderer {
         sb.append(RULE).append('\n');
         sb.append("Commands:\n");
         sb.append("  /da doctor                             Check `da` binary & drivers\n");
+        sb.append("  /da template list|show|init <id> <out> Scaffold bundled 0-token RPA YAML templates\n");
+        sb.append("  /da record --url <URL> -o out.yaml     Record browser/desktop flow to YAML\n");
         sb.append("  /da run <path> [--var k=v] [--record d] Run YAML cases deterministically\n");
         sb.append("  /da lint <path>                        Validate cases without executing\n");
         sb.append("  /da session list|start|stop <id>       Manage live interactive sessions\n");
@@ -425,6 +427,66 @@ final class DoAnythingRenderer {
             sb.append("✗ Detail: ").append(truncate(firstLine(stderr), 200)).append('\n');
         }
         sb.append("JSON: ").append(DoAnythingJson.stringify(json));
+        return sb.toString();
+    }
+
+    static String renderRecord(int exitCode, String stdout, String stderr) {
+        Map<String, Object> json = DoAnythingJson.tryParseObject(stdout);
+        if (json == null) {
+            return renderFallback("do-anything record", exitCode, stdout, stderr);
+        }
+        boolean ok = Boolean.TRUE.equals(DoAnythingJson.asBoolean(json.get("ok"))) || exitCode == 0;
+        String caseName = orEmpty(DoAnythingJson.asString(json.get("case_name")));
+        long rawEvents = longOrZero(json.get("raw_events"));
+        long stepCount = longOrZero(json.get("step_count"));
+        String outputPath = DoAnythingJson.asString(json.get("output_path"));
+        List<Object> envVars = DoAnythingJson.asList(json.get("required_env_vars"));
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("[do-anything record] ").append(ok ? "OK" : "FAIL");
+        if (ok) {
+            sb.append(" · ").append(stepCount).append(" steps (from ").append(rawEvents).append(" events)");
+        }
+        sb.append(" (exit ").append(exitCode).append(")\n");
+        sb.append(RULE).append('\n');
+
+        Map<String, Object> compact = new LinkedHashMap<String, Object>();
+        compact.put("ok", Boolean.valueOf(ok));
+        compact.put("exitCode", Integer.valueOf(exitCode));
+        compact.put("mode", "record");
+        if (ok) {
+            if (!caseName.isEmpty()) {
+                sb.append("Case:    ").append(caseName).append('\n');
+                compact.put("caseName", caseName);
+            }
+            if (outputPath != null && !outputPath.trim().isEmpty()) {
+                sb.append("✓ YAML:  ").append(outputPath.trim()).append('\n');
+                compact.put("outputPath", outputPath.trim());
+            }
+            compact.put("rawEvents", Long.valueOf(rawEvents));
+            compact.put("stepCount", Long.valueOf(stepCount));
+            if (!envVars.isEmpty()) {
+                List<String> names = new ArrayList<String>(envVars.size());
+                for (Object item : envVars) {
+                    String s = DoAnythingJson.asString(item);
+                    if (s != null && !s.trim().isEmpty()) {
+                        names.add(s.trim());
+                    }
+                }
+                if (!names.isEmpty()) {
+                    sb.append("Secrets: ").append(join(names, ", ")).append(" (masked as ${env:...})\n");
+                    compact.put("requiredEnvVars", names);
+                }
+            }
+        } else {
+            String err = DoAnythingJson.asString(json.get("error"));
+            String detail = (err != null && !err.trim().isEmpty()) ? err.trim() : firstLine(stderr);
+            if (!detail.isEmpty()) {
+                sb.append("✗ Detail: ").append(truncate(detail, 220)).append('\n');
+                compact.put("error", detail);
+            }
+        }
+        sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
         return sb.toString();
     }
 

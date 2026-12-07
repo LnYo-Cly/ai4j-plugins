@@ -169,8 +169,8 @@ public final class DoAnythingExtension implements Ai4jExtension {
     public static ExtensionCommandSpec commandSpec() {
         return ExtensionCommandSpec.builder()
                 .name(COMMAND_NAME)
-                .description("Run do-anything checks, hybrid sessions, and offline HTML reports from GUI/TUI.")
-                .usage("/da <doctor|run|lint|schema|session|report|compare> [args...]")
+                .description("Run do-anything checks, RPA templates, interactive recording, hybrid sessions, and offline HTML reports from GUI/TUI.")
+                .usage("/da <doctor|template|record|run|lint|schema|session|report|compare> [args...]")
                 .build();
     }
 }

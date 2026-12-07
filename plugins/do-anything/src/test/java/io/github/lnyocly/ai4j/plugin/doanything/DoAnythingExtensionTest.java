@@ -326,4 +326,94 @@ public class DoAnythingExtensionTest {
             DoAnythingClient.resetCommandRunnerForTest();
         }
     }
+
+    @Test
+    public void bundledTemplatesListShowInitAndRespectOverwriteGuard() throws Exception {
+        ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything");
+        ExtensionCommandHandler handler = registry.snapshot().getCommandHandlers().get("da");
+        Assert.assertNotNull(handler);
+
+        String listOut = handler.handle(new ExtensionCommandRequest("da", "template list"));
+        Assert.assertTrue(listOut, listOut.contains("4 bundled 0-token RPA templates"));
+        Assert.assertTrue(listOut, listOut.contains("web-data-extract"));
+        Assert.assertTrue(listOut, listOut.contains("web-form-batch-fill"));
+        Assert.assertTrue(listOut, listOut.contains("daily-cross-layer-inspection"));
+        Assert.assertTrue(listOut, listOut.contains("desktop-visual-client"));
+
+        for (DoAnythingTemplates.TemplateSpec spec : DoAnythingTemplates.catalog()) {
+            String yaml = DoAnythingTemplates.loadRawYaml(spec);
+            Assert.assertNotNull("Template YAML missing: " + spec.id, yaml);
+            Assert.assertTrue("Template must declare steps: " + spec.id, yaml.contains("steps:"));
+            for (String envVar : spec.requiredEnvVars) {
+                Assert.assertTrue("Template " + spec.id + " must reference ${env:" + envVar + "}",
+                        yaml.contains("${env:" + envVar + "}"));
+            }
+            String showOut = handler.handle(new ExtensionCommandRequest("da", "template show " + spec.id));
+            Assert.assertTrue(showOut, showOut.contains("[do-anything template] " + spec.id));
+            Assert.assertTrue(showOut, showOut.contains("steps:"));
+        }
+
+        File tmpDir = File.createTempFile("da-tpl-test", "");
+        Assert.assertTrue(tmpDir.delete());
+        Assert.assertTrue(tmpDir.mkdirs());
+        File outFile = new File(tmpDir, "cases/daily.yaml");
+        try {
+            String initOut = handler.handle(new ExtensionCommandRequest("da",
+                    "template init daily-cross-layer-inspection \"" + outFile.getAbsolutePath() + "\""));
+            Assert.assertTrue(initOut, initOut.contains("[do-anything template] CREATED"));
+            Assert.assertTrue("Scaffolded YAML should exist", outFile.isFile());
+
+            String existsErr = handler.handle(new ExtensionCommandRequest("da",
+                    "template init daily-cross-layer-inspection \"" + outFile.getAbsolutePath() + "\""));
+            Assert.assertTrue(existsErr, existsErr.contains("\"error\":\"file_exists\""));
+
+            String forceOut = handler.handle(new ExtensionCommandRequest("da",
+                    "template init daily-cross-layer-inspection \"" + outFile.getAbsolutePath() + "\" --force"));
+            Assert.assertTrue(forceOut, forceOut.contains("[do-anything template] CREATED"));
+        } finally {
+            if (outFile.exists()) {
+                outFile.delete();
+            }
+            File parent = outFile.getParentFile();
+            if (parent != null && parent.exists()) {
+                parent.delete();
+            }
+            tmpDir.delete();
+        }
+    }
+
+    @Test
+    public void recordSlashCommandForwardsArgumentsAndRendersCard() throws Exception {
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"case_name\":\"Login Flow\",\"raw_events\":8,\"step_count\":4,"
+                                + "\"output_path\":\"cases/login.yaml\",\"required_env_vars\":[\"LOGIN_PASSWORD\"]}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything");
+            ExtensionCommandHandler handler = registry.snapshot().getCommandHandlers().get("da");
+            Assert.assertNotNull(handler);
+
+            String missing = handler.handle(new ExtensionCommandRequest("da", "record"));
+            Assert.assertTrue(missing, missing.contains("\"error\":\"missing_source\""));
+
+            String out = handler.handle(new ExtensionCommandRequest("da",
+                    "record --url https://app.example.com/login -o cases/login.yaml --name \"Login Flow\""));
+            Assert.assertTrue(out, out.contains("[do-anything record] OK · 4 steps (from 8 events)"));
+            Assert.assertTrue(out, out.contains("✓ YAML:  cases/login.yaml"));
+            Assert.assertTrue(out, out.contains("Secrets: LOGIN_PASSWORD (masked as ${env:...})"));
+            Assert.assertEquals(
+                    Arrays.asList("da", "--output", "json", "record", "--url", "https://app.example.com/login",
+                            "-o", "cases/login.yaml", "--name", "Login Flow"),
+                    recorded.get(0));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
 }

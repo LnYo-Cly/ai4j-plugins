@@ -1,0 +1,36 @@
+name: Parameterized Web Form Batch Entry (0-Token RPA)
+vars:
+  form_url: https://app.example.com/orders/new
+  customer_name: Acme Corp
+  order_sku: SKU-1001
+  quantity: "10"
+  # Optional persistent browser profile name under .da/profiles/<name> to reuse login cookies.
+  profile: rpa-default
+steps:
+  - browser.open:
+      url: ${form_url}
+      profile: ${profile}
+  - browser.type:
+      role: textbox
+      name: Customer
+      text: ${customer_name}
+  - browser.type:
+      role: textbox
+      name: SKU
+      text: ${order_sku}
+  - browser.type:
+      role: textbox
+      name: Quantity
+      text: ${quantity}
+  - browser.click:
+      role: button
+      name: Submit
+  - browser.wait:
+      role: status
+  - browser.read:
+      role: status
+    save:
+      submit_status: "$.text"
+    expect:
+      - path: "$.text"
+        contains: "Submitted"

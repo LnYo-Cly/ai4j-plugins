@@ -1,0 +1,36 @@
+name: Native Desktop Visual Client Automation (UIA + OCR + Image)
+vars:
+  app_executable: erp-client.exe
+  window_title: ERP Workspace
+  icon_template: assets/approve-button.png
+  # Inject sensitive PIN via AI4J Studio Schedule credentialBindings or environment variable.
+  client_pin: ${env:CLIENT_PIN}
+steps:
+  - desktop.attach:
+      executable: ${app_executable}
+      title_contains: ${window_title}
+  - desktop.type:
+      automation_id: pin_input
+      text: ${client_pin}
+  - desktop.click:
+      ocr:
+        text: "Pending Approvals"
+  - desktop.wait:
+      image:
+        path: ${icon_template}
+      state: visible
+  - desktop.click:
+      image:
+        path: ${icon_template}
+  - desktop.wait:
+      ocr:
+        text: "Approved"
+      state: visible
+  - desktop.read:
+      ocr:
+        text: "Approved"
+    save:
+      approval_banner: "$.text"
+    expect:
+      - path: "$.text"
+        contains: "Approved"
