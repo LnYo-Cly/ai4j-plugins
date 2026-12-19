@@ -95,7 +95,7 @@
           "open_da_session": "started, active or paused da sessionId",
           "open_file": "YAML/JSON/bundles/record directories/Markdown summaries"
         },
-        "redaction": "credential-like argument values (map or list vars, /da --var, record flags) and resolved ${env:NAME} values are redacted to *** in plugin output; the JSON trailer only rewrites JSON string values so keys and literals stay valid"
+        "redaction": "credential-like argument values (map or list vars, /da --var) and resolved ${env:NAME} values are redacted to *** in plugin output; the JSON trailer only rewrites JSON string values so keys and literals stay valid; /da record accepts only documented da record options"
       },
       "safety": {
         "allowAiDefault": false,

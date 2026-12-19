@@ -94,8 +94,8 @@ public class DoAnythingExtensionTest {
             Assert.assertTrue(passOut, passOut.contains("Record: out/rec"));
             Assert.assertTrue(passOut, passOut.contains("JSON: {\"ok\":true"));
             Assert.assertFalse("Output must be ANSI-free for GUI/TUI", passOut.contains("\u001b["));
-            Assert.assertEquals(Arrays.asList("da", "--output", "json", "run", "cases/pass.yaml",
-                    "--var", "env=staging", "--record", "out/rec", "--trace-steps"), recorded.get(0));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "run",
+                    "--var", "env=staging", "--record", "out/rec", "--trace-steps", "--", "cases/pass.yaml"), recorded.get(0));
 
             String failOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_run",
                     "{\"target\":\"cases/fail.yaml\"}"));
@@ -199,9 +199,9 @@ public class DoAnythingExtensionTest {
                             + "\"tag\":[\"fast\",\"smoke\"],\"skipTag\":\"slow\"}"));
             Assert.assertTrue(lintOut, lintOut.contains("[do-anything lint] OK"));
             Assert.assertTrue(lintOut, lintOut.contains("\"mode\":\"lint\""));
-            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "cases", "--config", "da.yaml",
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "--config", "da.yaml",
                     "--project", "shop", "--layer", "api", "--layer", "contract",
-                    "--tag", "fast", "--tag", "smoke", "--skip-tag", "slow"), recorded.get(1));
+                    "--tag", "fast", "--tag", "smoke", "--skip-tag", "slow", "--", "cases"), recorded.get(1));
 
             String configOnly = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
                     "{\"config\":\"da.yaml\",\"project\":\"shop\"}"));
@@ -260,7 +260,7 @@ public class DoAnythingExtensionTest {
             String againstOnly = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
                     "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\"}"));
             Assert.assertTrue(againstOnly, againstOnly.contains("[do-anything lint] INVALID"));
-            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "weak.yaml", "--against", "base.yaml"), recorded.get(0));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "--against", "base.yaml", "--", "weak.yaml"), recorded.get(0));
 
             String againstOnRun = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
                     "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\"}"));
@@ -354,7 +354,7 @@ public class DoAnythingExtensionTest {
             Assert.assertTrue(stepOut, stepOut.contains("✓ cli.run [passed] 7 ms"));
             Assert.assertTrue(stepOut, stepOut.contains("Saved:   token=abc"));
             Assert.assertEquals(
-                    Arrays.asList("da", "--output", "json", "session", "step", "s-42", "--step", "cli.run: { cmd: echo hi }"),
+                    Arrays.asList("da", "--output", "json", "session", "step", "--step", "cli.run: { cmd: echo hi }", "--", "s-42"),
                     recorded.get(1));
 
             String replayOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
@@ -364,9 +364,10 @@ public class DoAnythingExtensionTest {
             Assert.assertTrue(replayOut, replayOut.contains("5 replayed (0-token) · 1 healed · session alive"));
             Assert.assertTrue(replayOut, replayOut.contains("order_id=ORD-9"));
             Assert.assertEquals(
-                    Arrays.asList("da", "--output", "json", "session", "replay", "s-42", "cases/erp.yaml",
+                    Arrays.asList("da", "--output", "json", "session", "replay",
                             "--var", "date=2026-12-06", "--from-step", "1", "--until-step", "6",
-                            "--on-failure", "ai-heal", "--heal-max-steps", "3", "--som", "--model", "openai:gpt-4o"),
+                            "--on-failure", "ai-heal", "--heal-max-steps", "3", "--som", "--model", "openai:gpt-4o",
+                            "--", "s-42", "cases/erp.yaml"),
                     recorded.get(2));
 
             String exportOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
@@ -723,7 +724,7 @@ public class DoAnythingExtensionTest {
             Assert.assertEquals("tmp/sess", pauseJson.get("sessionsDir"));
             Assert.assertEquals("open_da_session", DoAnythingJson.asMap(DoAnythingJson.asList(pauseJson.get("hints")).get(0)).get("action"));
             Assert.assertEquals(Arrays.asList("da", "--output", "json", "session", "--sessions-dir", "tmp/sess",
-                    "pause", "s-42", "--reason", "human takeover"), recorded.get(0));
+                    "pause", "--reason", "human takeover", "--", "s-42"), recorded.get(0));
 
             String resumeOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
                     "{\"action\":\"resume\",\"sessionId\":\"s-42\"}"));
@@ -960,6 +961,200 @@ public class DoAnythingExtensionTest {
                     "lint cases --against base.yaml --allow-weaken \"contract change\" --human-approved"));
             Assert.assertTrue(refused, refused.contains("\"error\":\"human_approval_required\""));
             Assert.assertEquals("Slash command must never forward --allow-weaken or spawn da", 1, recorded.size());
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void callerControlledArgvValuesCannotInjectDaFlags() throws Exception {
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                if (command.contains("lint")) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"files\":1,\"cases\":[{}],\"errors\":[]}", "");
+                }
+                if (command.contains("record")) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"case_name\":\"x\",\"raw_events\":1,\"step_count\":1,\"output_path\":\"x.yaml\"}",
+                            "");
+                }
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"summary\":{\"cases\":1,\"cases_passed\":1,\"cases_failed\":0,\"cases_errored\":0,\"steps\":1,\"steps_passed\":1,\"duration_ms\":5},\"cases\":[]}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run")
+                    .exposeTool("plugin__do-anything__da_lint")
+                    .exposeTool("plugin__do-anything__da_session")
+                    .exposeTool("plugin__do-anything__da_report");
+            ExtensionRuntimeSnapshot snapshot = registry.snapshot();
+            ExtensionToolExecutor runExec = snapshot.getToolExecutors().get("plugin__do-anything__da_run");
+            ExtensionToolExecutor lintExec = snapshot.getToolExecutors().get("plugin__do-anything__da_lint");
+            ExtensionToolExecutor sessionExec = snapshot.getToolExecutors().get("plugin__do-anything__da_session");
+            ExtensionToolExecutor reportExec = snapshot.getToolExecutors().get("plugin__do-anything__da_report");
+            ExtensionCommandHandler handler = snapshot.getCommandHandlers().get("da");
+
+            // F1 (review): every caller-controlled value that starts with '-' is refused before any spawn.
+            String[] lintPayloads = new String[]{
+                    "{\"target\":\"--allow-weaken=x\",\"against\":\"base.yaml\"}",
+                    "{\"target\":\"--allow-weaken=x\",\"config\":\"da.yaml\",\"against\":\"c.yaml\"}",
+                    "{\"target\":\"--plugin=C:/Windows/System32/notepad.exe\",\"config\":\"da.yaml\"}",
+                    "{\"target\":\"--trust-config-plugins\",\"config\":\"da.yaml\"}",
+                    "{\"target\":\"cases\",\"config\":\"--plugin=x\"}",
+                    "{\"target\":\"cases\",\"against\":\"--allow-weaken=x\"}",
+                    "{\"target\":\"cases\",\"project\":\"--trust-config-plugins\"}",
+                    "{\"target\":\"cases\",\"suite\":[\"--plugin=x\"]}",
+                    "{\"target\":\"cases\",\"tag\":\"--allow-weaken=x\"}",
+                    "{\"target\":\"cases\",\"vars\":[\"--allow-weaken=x=1\"]}",
+                    "{\"target\":\"cases\",\"vars\":{\"--allow-weaken\":\"x\"}}",
+                    "{\"target\":\"cases\",\"varsFile\":\"--plugin=x\"}",
+                    "{\"target\":\"cases\",\"layer\":\"-x\"}"
+            };
+            for (String payload : lintPayloads) {
+                String out = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint", payload));
+                Assert.assertTrue("Must refuse " + payload + " but got: " + out,
+                        out.contains("\"error\":\"invalid_option\"") && out.contains("must not begin with '-'"));
+            }
+            Assert.assertEquals("Refused value injections must never spawn da", 0, recorded.size());
+
+            String[] runPayloads = new String[]{
+                    "{\"mode\":\"lint\",\"target\":\"--allow-weaken=x\",\"against\":\"base.yaml\"}",
+                    "{\"target\":\"--plugin=C:/Windows/System32/notepad.exe\"}",
+                    "{\"target\":\"--allow-weaken=x\"}",
+                    "{\"config\":\"da.yaml\",\"recordDir\":\"--plugin=x\"}",
+                    "{\"config\":\"da.yaml\",\"summaryMd\":\"--allow-weaken=x\"}",
+                    "{\"config\":\"da.yaml\",\"bundleDir\":\"--trust-config-plugins\"}",
+                    "{\"config\":\"da.yaml\",\"reportLink\":\"--shareable\"}",
+                    "{\"config\":\"da.yaml\",\"allowAi\":true,\"model\":\"--allow-weaken=x\"}"
+            };
+            for (String payload : runPayloads) {
+                String out = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run", payload));
+                Assert.assertTrue("Must refuse " + payload + " but got: " + out,
+                        out.contains("\"error\":\"invalid_option\"") && out.contains("must not begin with '-'"));
+            }
+            Assert.assertEquals("Refused value injections must never spawn da", 0, recorded.size());
+
+            String[] sessionPayloads = new String[]{
+                    "{\"action\":\"snapshot\",\"sessionId\":\"--allow-weaken=x\"}",
+                    "{\"action\":\"replay\",\"sessionId\":\"s-1\",\"casePath\":\"--plugin=x\"}",
+                    "{\"action\":\"step\",\"sessionId\":\"s-1\",\"step\":\"--allow-weaken=x\"}",
+                    "{\"action\":\"pause\",\"sessionId\":\"s-1\",\"reason\":\"--plugin=x\"}",
+                    "{\"action\":\"start\",\"sessionsDir\":\"--trust-config-plugins\"}",
+                    "{\"action\":\"start\",\"model\":\"--allow-ai\"}"
+            };
+            for (String payload : sessionPayloads) {
+                String out = sessionExec.execute(new ExtensionToolCall("plugin__do-anything__da_session", payload));
+                Assert.assertTrue("Must refuse " + payload + " but got: " + out,
+                        out.contains("\"error\":\"invalid_option\"") && out.contains("must not begin with '-'"));
+            }
+            Assert.assertEquals("Refused value injections must never spawn da", 0, recorded.size());
+
+            String[] reportPayloads = new String[]{
+                    "{\"action\":\"build\",\"recordDir\":\"--plugin=x\"}",
+                    "{\"action\":\"build\",\"recordDir\":\"out/rec\",\"outPath\":\"--shareable\"}",
+                    "{\"action\":\"compare\",\"baselineDir\":\"out/a\",\"recordDir\":\"--plugin=x\"}"
+            };
+            for (String payload : reportPayloads) {
+                String out = reportExec.execute(new ExtensionToolCall("plugin__do-anything__da_report", payload));
+                Assert.assertTrue("Must refuse " + payload + " but got: " + out,
+                        out.contains("\"error\":\"invalid_option\"") && out.contains("must not begin with '-'"));
+            }
+            Assert.assertEquals("Refused value injections must never spawn da", 0, recorded.size());
+
+            // Slash command: positional injection of --allow-weaken in both space and `=` forms, and
+            // forwarding of options the plugin never allows (--plugin, --trust-config-plugins).
+            String[] slashLint = new String[]{
+                    "lint --allow-weaken=x",
+                    "lint --allow-weaken=x cases --against base.yaml",
+                    "lint cases --against base.yaml --allow-weaken=x",
+                    "lint cases --against base.yaml --plugin=x",
+                    "lint cases --trust-config-plugins",
+                    "run --allow-weaken=x cases",
+                    "run cases --plugin=C:/Windows/System32/notepad.exe",
+                    "run cases --trust-config-plugins",
+                    "lint -- --allow-weaken=x"
+            };
+            for (String line : slashLint) {
+                String out = handler.handle(new ExtensionCommandRequest("da", line));
+                boolean isLintWeaken = line.contains("--allow-weaken") && !line.startsWith("run ");
+                if (isLintWeaken) {
+                    Assert.assertTrue("Slash must refuse " + line + " but got: " + out,
+                            out.contains("\"error\":\"human_approval_required\""));
+                } else {
+                    Assert.assertTrue("Slash must refuse " + line + " but got: " + out,
+                            out.contains("\"error\":\"invalid_option\"") || out.contains("\"error\":\"human_approval_required\"")
+                                    || out.contains("must not begin with '-'"));
+                }
+                Assert.assertEquals("Slash injection must never spawn da: " + line, 0, recorded.size());
+            }
+            String recordPlugin = handler.handle(new ExtensionCommandRequest("da",
+                    "record --plugin=C:/Windows/System32/notepad.exe --url https://example.com"));
+            Assert.assertTrue(recordPlugin, recordPlugin.contains("\"error\":\"invalid_option\""));
+            String recordTrust = handler.handle(new ExtensionCommandRequest("da", "record --trust-config-plugins"));
+            Assert.assertTrue(recordTrust, recordTrust.contains("\"error\":\"invalid_option\""));
+            String recordHyphenValue = handler.handle(new ExtensionCommandRequest("da", "record --url --plugin=x"));
+            Assert.assertTrue(recordHyphenValue, recordHyphenValue.contains("\"error\":\"invalid_option\""));
+            Assert.assertEquals("Slash record injections must never spawn da", 0, recorded.size());
+
+            // Blank option values must be refused before spawn: a null argv element would make the
+            // real ProcessBuilder runner throw NullPointerException, and `--headless` alone is not a source.
+            String[] recordBlankValues = new String[]{
+                    "record --url https://example.com --name \"   \"",
+                    "record --url \"   \"",
+                    "record --desktop-title \"  \"",
+                    "record --from-events \" \"",
+                    "record --url https://example.com -o \"  \"",
+                    "record --url https://example.com --max-events \"  \""
+            };
+            for (String line : recordBlankValues) {
+                String out = handler.handle(new ExtensionCommandRequest("da", line));
+                Assert.assertTrue("Blank record value must be refused: " + line + " -> " + out,
+                        out.contains("\"error\":\"invalid_option\"") && out.contains("requires a non-empty value"));
+            }
+            String recordBoolOnly = handler.handle(new ExtensionCommandRequest("da", "record --headless"));
+            Assert.assertTrue(recordBoolOnly, recordBoolOnly.contains("\"error\":\"missing_source\""));
+            String recordOutOnly = handler.handle(new ExtensionCommandRequest("da", "record -o cases/out.yaml"));
+            Assert.assertTrue(recordOutOnly, recordOutOnly.contains("\"error\":\"missing_source\""));
+            Assert.assertEquals("Refused/blank record calls must never spawn da", 0, recorded.size());
+            // Inline `--flag=value` form: allowlisted options are accepted and split into flag+value,
+            // while inline `--plugin=...` stays refused and an inline hyphen value is rejected.
+            String recordInlinePlugin = handler.handle(new ExtensionCommandRequest("da",
+                    "record --url=https://example.com --plugin=C:/Windows/System32/notepad.exe"));
+            Assert.assertTrue(recordInlinePlugin, recordInlinePlugin.contains("\"error\":\"invalid_option\""));
+            String recordInlineHyphen = handler.handle(new ExtensionCommandRequest("da",
+                    "record --url https://example.com --name=--allow-weaken=x"));
+            Assert.assertTrue(recordInlineHyphen, recordInlineHyphen.contains("\"error\":\"invalid_option\"")
+                    && recordInlineHyphen.contains("must not begin with '-'"));
+            Assert.assertEquals("Inline injection must never spawn da", 0, recorded.size());
+            String okRecordInline = handler.handle(new ExtensionCommandRequest("da",
+                    "record --url=https://example.com --name=\"Inline Flow\""));
+            Assert.assertTrue(okRecordInline, okRecordInline.contains("[do-anything record] OK"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "record", "--url", "https://example.com",
+                    "--name", "Inline Flow"), recorded.get(0));
+
+            // Positive path: a selector call emits options before `--` and the target after it, so the
+            // positional slot can never be parsed as a flag.
+            String ok = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"cases\",\"against\":\"base.yaml\",\"layer\":[\"api\",\"contract\"]}"));
+            Assert.assertTrue(ok, ok.contains("[do-anything lint] OK"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint",
+                    "--layer", "api", "--layer", "contract", "--against", "base.yaml", "--", "cases"), recorded.get(1));
+            String okRecord = handler.handle(new ExtensionCommandRequest("da",
+                    "record --url https://example.com --name \"Login Flow\""));
+            Assert.assertTrue(okRecord, okRecord.contains("[do-anything record] OK"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "record", "--url", "https://example.com",
+                    "--name", "Login Flow"), recorded.get(2));
+            // da 0.3.15 accepts `record --desktop-live` as a recording source on its own; it is an
+            // allowlisted boolean and must still be forwarded rather than refused as missing_source.
+            String okDesktopLive = handler.handle(new ExtensionCommandRequest("da", "record --desktop-live"));
+            Assert.assertTrue(okDesktopLive, okDesktopLive.contains("[do-anything record] OK"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "record", "--desktop-live"), recorded.get(3));
         } finally {
             DoAnythingClient.resetCommandRunnerForTest();
         }
