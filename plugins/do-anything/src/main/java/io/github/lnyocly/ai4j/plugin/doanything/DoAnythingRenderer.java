@@ -109,7 +109,7 @@ final class DoAnythingRenderer {
         }
 
         if ("lint".equals(mode)) {
-            return renderLint(exitCode, json);
+            return renderLint(exitCode, json, hasFilters);
         }
         if ("schema".equals(mode)) {
             return renderSchema(exitCode, json);
@@ -307,6 +307,10 @@ final class DoAnythingRenderer {
     }
 
     private static String renderLint(int exitCode, Map<String, Object> json) {
+        return renderLint(exitCode, json, false);
+    }
+
+    private static String renderLint(int exitCode, Map<String, Object> json, boolean hasFilters) {
         boolean ok = Boolean.TRUE.equals(DoAnythingJson.asBoolean(json.get("ok")));
         long files = longOrZero(json.get("files"));
         List<Object> errors = DoAnythingJson.asList(json.get("errors"));
@@ -370,6 +374,8 @@ final class DoAnythingRenderer {
         compact.put("cases", Integer.valueOf(cases.size()));
         compact.put("errors", Integer.valueOf(errors.size()));
         compact.put("warnings", Integer.valueOf(warnings.size()));
+        compact.put("allowAi", Boolean.FALSE);
+        compact.put("coverageScope", hasFilters ? "partial" : "full");
         if (against != null && !against.trim().isEmpty()) {
             compact.put("against", against.trim());
         }
@@ -402,6 +408,8 @@ final class DoAnythingRenderer {
         compact.put("ok", Boolean.valueOf(exitCode == 0));
         compact.put("exitCode", Integer.valueOf(exitCode));
         compact.put("mode", "schema");
+        compact.put("allowAi", Boolean.FALSE);
+        compact.put("coverageScope", "full");
         compact.put("registeredCount", Integer.valueOf(steps.size()));
         compact.put("registered", steps);
         sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
@@ -569,8 +577,7 @@ final class DoAnythingRenderer {
             live.put("sessionId", sessionId);
             liveHints.add(live);
             compact.put("hints", liveHints);
-        }
-        sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
+        }        sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
         return sb.toString();
     }
 

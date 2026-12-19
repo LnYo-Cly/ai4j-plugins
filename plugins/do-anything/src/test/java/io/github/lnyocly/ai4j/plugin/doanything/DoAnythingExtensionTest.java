@@ -935,6 +935,107 @@ public class DoAnythingExtensionTest {
         }
     }
 
+    @Test
+    public void packagedJarLoadsThroughSdkIsolatedExtensionLoader() throws Exception {
+        File jar = new File("target/ai4j-plugin-do-anything-1.0.0.jar");
+        if (!jar.isFile()) {
+            return; // Unverified unless `mvn package` ran first.
+        }
+        ClassLoader parent = DoAnythingExtensionTest.class.getClassLoader();
+        Class<?> loaderClass = null;
+        try {
+            loaderClass = Class.forName("io.github.lnyocly.ai4j.extension.IsolatedExtensionLoader", true, parent);
+        } catch (ClassNotFoundException ignored) {
+            return; // Extension API version without IsolatedExtensionLoader.
+        }
+        Object loader = loaderClass.getConstructor(java.util.List.class)
+                .newInstance(java.util.Collections.singletonList(jar.toPath()));
+        try {
+            List<?> loaded = (List<?>) loaderClass.getMethod("load").invoke(loader);
+            Assert.assertEquals(1, loaded.size());
+            Object ext = loaded.get(0);
+            Assert.assertEquals("io.github.lnyocly.ai4j.plugin.doanything.DoAnythingExtension", ext.getClass().getName());
+            Object manifest = ext.getClass().getMethod("manifest").invoke(ext);
+            Assert.assertEquals("do-anything", manifest.getClass().getMethod("getId").invoke(manifest));
+            ExtensionRegistry registry = ExtensionRegistry.of((Ai4jExtension) ext)
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run")
+                    .exposeTool("plugin__do-anything__da_lint")
+                    .exposeTool("plugin__do-anything__da_session")
+                    .exposeTool("plugin__do-anything__da_report");
+            ExtensionRuntimeSnapshot snapshot = registry.snapshot();
+            Assert.assertNotNull(snapshot.getToolExecutors().get("plugin__do-anything__da_lint"));
+            Assert.assertNotNull(snapshot.getToolExecutors().get("plugin__do-anything__da_run"));
+            Assert.assertNotNull(snapshot.getToolExecutors().get("plugin__do-anything__da_session"));
+            Assert.assertNotNull(snapshot.getToolExecutors().get("plugin__do-anything__da_report"));
+            Assert.assertNotNull(snapshot.getCommandHandlers().get("da"));
+            Assert.assertEquals(1, snapshot.getSkills().size());
+            Assert.assertEquals(1, snapshot.getPrompts().size());
+            ExtensionValidationReport report = ExtensionValidator.validate(registry, "do-anything");
+            Assert.assertTrue(report.getIssues().toString(), report.isValid());
+        } finally {
+            loaderClass.getMethod("close").invoke(loader);
+        }
+    }
+
+    @Test
+    public void lintAndSchemaTrailersAlwaysExposeAllowAiAndCoverageScope() throws Exception {
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                if (command.contains("schema")) {
+                    return DoAnythingClient.ExecResult.ok(0, "{\"$defs\":{\"http.request\":{},\"cli.run\":{}}}", "");
+                }
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"files\":1,\"cases\":[{}],\"errors\":[],\"warnings\":[]}", "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_lint")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor lintExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_lint");
+            ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+
+            String lintFull = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint", "{\"target\":\"cases\"}"));
+            java.util.Map<String, Object> fullJson = DoAnythingJson.parseObjectOrEmpty(lintFull.substring(lintFull.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Boolean.FALSE, fullJson.get("allowAi"));
+            Assert.assertEquals("full", fullJson.get("coverageScope"));
+
+            String lintPartial = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"cases\",\"layer\":[\"api\",\"contract\"]}"));
+            java.util.Map<String, Object> partialJson = DoAnythingJson.parseObjectOrEmpty(lintPartial.substring(lintPartial.indexOf("JSON: ") + 6));
+            Assert.assertEquals("partial", partialJson.get("coverageScope"));
+
+            String schema = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run", "{\"mode\":\"schema\"}"));
+            java.util.Map<String, Object> schemaJson = DoAnythingJson.parseObjectOrEmpty(schema.substring(schema.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Boolean.FALSE, schemaJson.get("allowAi"));
+            Assert.assertEquals("full", schemaJson.get("coverageScope"));
+            Assert.assertEquals(Long.valueOf(0), schemaJson.get("exitCode"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void toolSchemasExposeSelectorAndGuardProperties() throws Exception {
+        String raw = DoAnythingExtension.runToolSpec().getInputSchema();
+        for (String field : new String[]{"config", "project", "suite", "layer", "tag", "skipTag", "jobs", "bail",
+                "summaryMd", "reportLink", "allowAi", "against", "allowWeaken", "humanApproved", "model"}) {
+            Assert.assertTrue("run schema missing " + field, raw.contains("\"" + field + "\":"));
+        }
+        String lintRaw = DoAnythingExtension.lintToolSpec().getInputSchema();
+        for (String field : new String[]{"target", "config", "project", "suite", "layer", "tag", "skipTag",
+                "against", "allowWeaken", "humanApproved", "vars", "varsFile"}) {
+            Assert.assertTrue("lint schema missing " + field, lintRaw.contains("\"" + field + "\":"));
+        }
+        String reportRaw = DoAnythingExtension.reportToolSpec().getInputSchema();
+        Assert.assertTrue(reportRaw.contains("\"summaryMd\":"));
+        Assert.assertTrue(reportRaw.contains("\"reportLink\":"));
+        Assert.assertTrue(raw.contains("\"minimum\":1"));
+    }
+
     private static String readResource(String path) throws Exception {
         java.io.InputStream in = DoAnythingExtensionTest.class.getClassLoader().getResourceAsStream(path);
         Assert.assertNotNull("Missing resource " + path, in);
