@@ -16,29 +16,31 @@ Every tool and `/da` slash command formats results as compact, ANSI-free visual 
 - Flat, scannable top-level tool arguments so AI4J Studio renders crisp 2-column argument chips.
 - Clear `✓ PASS` / `✗ FAIL` / `! ERROR` case lines, first failing step + assertion diff, failure bundle paths, and HTML report output paths.
 - Actionable `/da doctor` card reporting binary path, version, and enabled drivers (or cross-platform install one-liners when `da` is missing).
-- **Structured contract**: every `JSON:` trailer carries `exitCode`, `allowAi`, `coverageScope` (`full` without selectors, `partial` with selectors or the run-level `manifest.json` `coverage_scope`), `report`/`reportPath`, `recordDir`, `manifestPath`, `sessionId`, `bundles`, parsed failing `assertions` rows, and Desktop action `hints`:
-  - `open_in_preview` for report HTML (`report.html`);
-  - `open_da_session` for an active/paused `sessionId`;
-  - `open_file` for YAML/JSON/bundles/record directories/Markdown summaries.
-- **Redaction**: credential-like argument values (`password`, `token`, `secret`, `pin`, etc.) and resolved `${env:NAME}` values are redacted to `***` in plugin output as defense-in-depth over `da`'s own secret redaction.
+- **Structured contract**: every `JSON:` trailer carries per-tool fields, all emitted as machine-readable JSON:
+  - `da_run`: `ok`, `exitCode`, `mode`, `cases`, `passed`, `failed`, `errored`, `steps`, `durationMs`, `allowAi`, `coverageScope` (`full` without selectors, `partial` with selectors or the run-level `manifest.json` `coverage_scope`), `recordDir`, `manifestPath`, `summaryMd`, `bundles`, parsed failing `assertions` rows (all cases, not only the 8 visible in the visual card), `filterError`, `errorCount`, and `hints`.
+  - `da_lint`: `ok`, `exitCode`, `mode`, `files`, `cases`, `errors`, `warnings`, `allowAi`, `coverageScope`, `against`, `strengthFindings`, `acknowledged_reason`.
+  - `da_session`: `ok`, `exitCode`, `action`, `allowAi`, `sessionsDir`, `sessionId`, `active`, `pausedForHuman`, `pausedReason` (pause with a reason), `replay`/`export`/`list`/`step` fields, and `hints`.
+  - `da_report`: `ok`, `exitCode`, `action`, `report`/`reportPath`, `summaryMd`, `cases`, `passed`, `failed`, `errored`, `images_embedded`, `bytes`, and `hints` (`open_in_preview`, `open_file`); `da_report` does not emit `allowAi` or `coverageScope`.
+  - Desktop action `hints`: `open_in_preview` for report HTML (`report.html`); `open_da_session` for an active/paused `sessionId` (including `action: "start"`); `open_file` for YAML/JSON/bundles/record directories/Markdown summaries.
+- **Redaction**: credential-like argument values (`password`, `token`, `secret`, `pin`, etc., in map-form `vars`, list-form `vars: ["password=..."]`, `/da run --var`, and record `--password`/`--token`/`--secret` flags) and resolved `${env:NAME}` values are redacted to `***` in plugin output as defense-in-depth over `da`'s own secret redaction. Only JSON string values in the `JSON:` trailer are rewritten, so keys, booleans, numbers and null literals are never corrupted.
 
-## Selectors & `da 0.3.14` Flags
+## Selectors & `da 0.3.14`/`0.3.15` Flags
 
-`da_run` and `da_lint` accept `config` (`--config da.yaml`), repeated `project`, `suite`, `layer`, `tag`, `skipTag`, plus run-only `jobs`, `bail`, `summaryMd`, `reportLink`; `da_lint` adds the Goodhart assertion-strength guard `against` (`--against <baseline>`) and `allowWeaken`.
+`da_run` and `da_lint` accept `config` (`--config da.yaml`), repeated `project`, `suite`, `layer`, `tag`, `skipTag`, plus run-only `jobs`, `bail`, `summaryMd`, `reportLink`; `da_lint` adds the Goodhart assertion-strength guard `against` (`--against <baseline>`).
 
 - **0-token default**: `allowAi` is `false` by default; `--allow-ai` (and `model` → `--model`) is forwarded only when `allowAi: true` is explicitly passed. `da report --summary-md` / `--report-link` are exposed as `summaryMd` / `reportLink` on `da_report` (`action: "build"`).
-- **Human-approved weakening only**: `allowWeaken` (`--allow-weaken <reason>`) is forwarded only when `humanApproved: true` is also set; otherwise the tool returns `human_approval_required` locally without spawning `da`.
+- **Weakening stays manual**: `da_lint`, `da_run` `/da lint`, and the slash command never forward `--allow-weaken`; `allowWeaken` (even with a caller-supplied approval boolean) is refused locally with `human_approval_required` and never spawns `da`. Assertion weakening requires a human to run `da --output json lint <paths> --against <baseline> --allow-weaken "<reason>"` directly in a terminal.
 - **Stratified workflow**: L0 unit/typecheck + `da_lint` first, then `da_run` with `layer: ["api", "contract"]`, then `layer: "ui"`. With `jobs: N`, isolate concurrent workers via `${worker_id}`; each verification stage uses an independent `WitnessRunner`.
-- **Human takeover**: `da_session` `pause` (optional `reason`) / `resume` for login, 2FA, or CAPTCHA; active sessions emit `open_da_session` hints.
+- **Human takeover**: `da_session` `pause` (optional `reason`) / `resume` for login, 2FA, or CAPTCHA; active, paused and started sessions emit `active: true` and `open_da_session` hints.
 
-`da list` is intentionally not exposed: the installed `da` CLI rejects `list` as an unknown subcommand. `manifestPath` / `coverage_scope` / `allow_ai` parsing also tolerates older `da` builds that do not yet write `manifest.json`.
+`da list` is intentionally not exposed: both `da 0.3.14` and `da 0.3.15` reject `list` as an unknown subcommand. `manifestPath` / `coverage_scope` / `allow_ai` parsing also tolerates `da` builds that do not yet write `manifest.json`.
 
 ## Tools
 
 | Tool ID | Purpose |
 | --- | --- |
 | `plugin__do-anything__da_run` | Run (`run`), validate (`lint`), or inspect registered drivers (`schema`) for deterministic YAML cases. |
-| `plugin__do-anything__da_lint` | Validate YAML cases with workspace selectors and optional `--against` / human-approved `--allow-weaken`. |
+| `plugin__do-anything__da_lint` | Validate YAML cases with workspace selectors and optional `--against`; `--allow-weaken` is refused in tools and must be run manually in a terminal. |
 | `plugin__do-anything__da_session` | Drive persistent interactive sessions (`start`, `step`, `snapshot`, `replay` with `stop`/`ai-heal`, `act`, `judge`, `extract`, `export`, `pause`, `resume`, `stop`, `list`). |
 | `plugin__do-anything__da_report` | Check readiness (`doctor`), build self-contained offline HTML reports (`build`), or compare recorded runs (`compare`). |
 

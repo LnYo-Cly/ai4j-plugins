@@ -83,27 +83,34 @@
       "tools": ["da_run", "da_lint", "da_session", "da_report"],
       "structuredResult": {
         "jsonTrailer": "JSON:",
-        "fields": ["exitCode", "allowAi", "coverageScope", "report", "reportPath", "recordDir", "manifestPath", "sessionId", "bundles", "assertions", "hints"],
+        "fields": ["exitCode", "allowAi", "coverageScope", "report", "reportPath", "recordDir", "manifestPath", "sessionId", "active", "pausedForHuman", "pausedReason", "bundles", "assertions", "hints"],
+        "fieldsByTool": {
+          "da_run": ["ok", "exitCode", "mode", "cases", "passed", "failed", "errored", "steps", "durationMs", "allowAi", "coverageScope", "recordDir", "manifestPath", "summaryMd", "bundles", "assertions", "filterError", "errorCount", "hints"],
+          "da_lint": ["ok", "exitCode", "mode", "files", "cases", "errors", "warnings", "allowAi", "coverageScope", "against", "strengthFindings", "acknowledged_reason"],
+          "da_session": ["ok", "exitCode", "action", "allowAi", "sessionsDir", "sessionId", "active", "pausedForHuman", "pausedReason", "hints"],
+          "da_report": ["ok", "exitCode", "action", "report", "reportPath", "summaryMd", "cases", "passed", "failed", "errored", "images_embedded", "bytes", "hints"]
+        },
         "desktopActions": {
           "open_in_preview": "report.html HTML evidence report",
-          "open_da_session": "active or paused da sessionId",
+          "open_da_session": "started, active or paused da sessionId",
           "open_file": "YAML/JSON/bundles/record directories/Markdown summaries"
         },
-        "redaction": "credential-like argument values and resolved ${env:NAME} values are redacted to *** in plugin output"
+        "redaction": "credential-like argument values (map or list vars, /da --var, record flags) and resolved ${env:NAME} values are redacted to *** in plugin output; the JSON trailer only rewrites JSON string values so keys and literals stay valid"
       },
       "safety": {
         "allowAiDefault": false,
         "allowWeakenRequiresHumanApproval": true,
+        "allowWeakenInTools": "refused with human_approval_required; human runs da lint --allow-weaken directly in a terminal",
         "witnessRunnerIndependent": true,
         "harnessDependency": "none"
       },
       "daCompatibility": {
-        "verifiedCli": "0.3.14-0.3.15",
+        "verifiedCli": "0.3.14, 0.3.15",
         "selectors": ["config", "project", "suite", "layer", "tag", "skipTag"],
         "runFlags": ["jobs", "bail", "summaryMd", "reportLink", "recordDir", "traceSteps", "noBundle", "bundleDir"],
         "lintFlags": ["against", "allowWeaken"],
         "sessionActions": ["start", "step", "snapshot", "replay", "act", "judge", "extract", "export", "pause", "resume", "stop", "list"],
-        "optional": ["manifest.json coverage_scope/allow_ai/cases_digest when written by da", "da list intentionally omitted until shipped"]
+        "optional": ["manifest.json coverage_scope/allow_ai/cases_digest when written by da", "da list intentionally omitted: both 0.3.14 and 0.3.15 reject it"]
       },
       "minAi4j": "2.6.0",
       "maven": "io.github.lnyo-cly.community:ai4j-plugin-do-anything:1.0.0",
