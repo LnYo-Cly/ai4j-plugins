@@ -158,17 +158,17 @@ public final class DoAnythingExtension implements Ai4jExtension {
     public static ExtensionToolSpec sessionToolSpec() {
         return ExtensionToolSpec.builder()
                 .name(TOOL_SESSION)
-                .description("Drive a persistent do-anything interactive session: start, step, snapshot, 0-token YAML replay with optional ai-heal, act, judge, extract, export to YAML, pause, resume, stop, or list.")
+                .description("Drive a persistent do-anything interactive session: start, step, snapshot, 0-token YAML replay with optional ai-heal, act, judge, extract, export to YAML, pause, resume, stop, or list. Use pause/resume for human takeover (login/2FA/CAPTCHA).")
                 .inputSchema("{\"type\":\"object\",\"properties\":{"
-                        + "\"action\":{\"type\":\"string\",\"description\":\"Session action: start, step, snapshot, replay, act, judge, extract, export, pause, resume, stop, or list.\"},"
+                        + "\"action\":{\"type\":\"string\",\"enum\":[\"start\",\"step\",\"snapshot\",\"replay\",\"act\",\"judge\",\"extract\",\"export\",\"pause\",\"resume\",\"stop\",\"list\"],\"description\":\"Session action: start, step, snapshot, replay, act, judge, extract, export, pause, resume, stop, or list.\"},"
                         + "\"sessionId\":{\"type\":\"string\",\"description\":\"Active session id (required for all actions except start and list).\"},"
                         + "\"step\":{\"type\":\"string\",\"description\":\"YAML or JSON single step payload for action=step.\"},"
                         + "\"casePath\":{\"type\":\"string\",\"description\":\"Path to YAML case skeleton for action=replay.\"},"
-                        + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides for action=replay.\"},"
+                        + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides for action=replay. Sensitive keys (password/token/secret/apiKey) are redacted by the plugin.\"},"
                         + "\"varsFile\":{\"type\":\"string\",\"description\":\"Optional YAML variables file for action=replay.\"},"
                         + "\"fromStep\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"First 1-based step index to replay.\"},"
                         + "\"untilStep\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Last 1-based step index to replay (inclusive).\"},"
-                        + "\"onFailure\":{\"type\":\"string\",\"description\":\"Replay failure policy: stop (default) or ai-heal.\"},"
+                        + "\"onFailure\":{\"type\":\"string\",\"enum\":[\"stop\",\"ai-heal\"],\"description\":\"Replay failure policy: stop (default) or ai-heal (explicit model-backed healing).\"},"
                         + "\"healMaxSteps\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Max AI actions per healed replay step.\"},"
                         + "\"goal\":{\"type\":\"string\",\"description\":\"Goal text for action=act.\"},"
                         + "\"maxSteps\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Max autonomous steps for action=act.\"},"
@@ -195,11 +195,13 @@ public final class DoAnythingExtension implements Ai4jExtension {
                 .name(TOOL_REPORT)
                 .description("Check do-anything installation readiness (doctor), build a self-contained offline HTML report from recorded runs or sessions (build), or compare two recorded runs (compare).")
                 .inputSchema("{\"type\":\"object\",\"properties\":{"
-                        + "\"action\":{\"type\":\"string\",\"description\":\"Action: doctor (default), build, or compare.\"},"
+                        + "\"action\":{\"type\":\"string\",\"enum\":[\"doctor\",\"build\",\"compare\"],\"description\":\"Action: doctor (default), build, or compare.\"},"
                         + "\"recordDir\":{\"type\":\"string\",\"description\":\"Recorded run, failure bundle, or session directory (required for build and compare).\"},"
                         + "\"baselineDir\":{\"type\":\"string\",\"description\":\"Baseline recorded run directory (required for compare).\"},"
                         + "\"outPath\":{\"type\":\"string\",\"description\":\"Output HTML file path for action=build.\"},"
                         + "\"shareable\":{\"type\":\"boolean\",\"description\":\"Strip screenshots from the HTML report (--shareable).\"},"
+                        + "\"summaryMd\":{\"type\":\"string\",\"description\":\"Write a compact secret-redacted Markdown summary alongside the HTML report (--summary-md, build only).\"},"
+                        + "\"reportLink\":{\"type\":\"string\",\"description\":\"Report URL or path prefix for links inside summaryMd (--report-link, build only).\"},"
                         + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory.\"},"
                         + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
                         + "}}")

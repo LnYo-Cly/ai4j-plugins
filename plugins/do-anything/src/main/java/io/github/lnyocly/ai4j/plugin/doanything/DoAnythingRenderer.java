@@ -91,6 +91,18 @@ final class DoAnythingRenderer {
                             String stdout,
                             String stderr,
                             String recordDir) {
+        return renderRun(mode, exitCode, stdout, stderr, recordDir, false, false, null, null);
+    }
+
+    static String renderRun(String mode,
+                            int exitCode,
+                            String stdout,
+                            String stderr,
+                            String recordDir,
+                            boolean allowAi,
+                            boolean hasFilters,
+                            java.io.File recordDirFile,
+                            String summaryMd) {
         Map<String, Object> json = DoAnythingJson.tryParseObject(stdout);
         if (json == null) {
             return renderFallback("do-anything " + mode, exitCode, stdout, stderr);
@@ -113,6 +125,24 @@ final class DoAnythingRenderer {
         long steps = longOrZero(summary.get("steps"));
         long stepsPassed = longOrZero(summary.get("steps_passed"));
         long durationMs = longOrZero(summary.get("duration_ms"));
+
+        boolean manifestAllowAi = allowAi;
+        String coverageScope = hasFilters ? "partial" : "full";
+        String recordDirPath = recordDir == null ? null : recordDir.trim();
+        String manifestPath = null;
+        Map<String, Object> manifest = recordDirFile == null ? null : DoAnythingClient.readJsonFile(new java.io.File(recordDirFile, "manifest.json"));
+        if (manifest != null) {
+            manifestPath = recordDirPath == null ? new java.io.File(recordDirFile, "manifest.json").getPath()
+                    : recordDirPath + "/manifest.json";
+            Boolean mAllowAi = DoAnythingJson.asBoolean(manifest.get("allow_ai"));
+            if (mAllowAi != null) {
+                manifestAllowAi = mAllowAi.booleanValue();
+            }
+            String mScope = DoAnythingJson.asString(manifest.get("coverage_scope"));
+            if (mScope != null && !mScope.trim().isEmpty()) {
+                coverageScope = mScope.trim();
+            }
+        }
 
         String verdict = ok ? "PASS" : (exitCode == 3 ? "INVALID" : (exitCode == 4 ? "ENV ERROR" : (exitCode == 5 ? "TIMEOUT" : "FAIL")));
 
@@ -155,6 +185,7 @@ final class DoAnythingRenderer {
         }
 
         List<String> bundles = new ArrayList<String>();
+        List<Object> assertionRows = new ArrayList<Object>();
         List<Object> cases = DoAnythingJson.asList(json.get("cases"));
         int shownCases = Math.min(cases.size(), MAX_VISIBLE_CASES);
         for (int i = 0; i < shownCases; i++) {
@@ -174,6 +205,7 @@ final class DoAnythingRenderer {
             if (!"PASSED".equals(status)) {
                 appendCaseFailureDetail(sb, c, caseSteps);
             }
+            collectAssertionRows(assertionRows, name, caseSteps);
             String bundle = DoAnythingJson.asString(c.get("bundle"));
             if (bundle != null && !bundle.trim().isEmpty()) {
                 bundles.add(bundle.trim());
@@ -187,6 +219,9 @@ final class DoAnythingRenderer {
         if (recordDir != null && !recordDir.trim().isEmpty()) {
             sb.append("Record: ").append(recordDir.trim()).append('\n');
         }
+        if (summaryMd != null && !summaryMd.trim().isEmpty()) {
+            sb.append("Summary: ").append(summaryMd.trim()).append('\n');
+        }
 
         Map<String, Object> compact = new LinkedHashMap<String, Object>();
         compact.put("ok", Boolean.valueOf(ok));
@@ -198,11 +233,32 @@ final class DoAnythingRenderer {
         compact.put("errored", Long.valueOf(errored));
         compact.put("steps", Long.valueOf(steps));
         compact.put("durationMs", Long.valueOf(durationMs));
+        compact.put("allowAi", Boolean.valueOf(manifestAllowAi));
+        compact.put("coverageScope", coverageScope);
         if (!bundles.isEmpty()) {
             compact.put("bundles", bundles);
         }
         if (recordDir != null && !recordDir.trim().isEmpty()) {
             compact.put("recordDir", recordDir.trim());
+        }
+        if (manifestPath != null) {
+            compact.put("manifestPath", manifestPath);
+        }
+        if (summaryMd != null && !summaryMd.trim().isEmpty()) {
+            compact.put("summaryMd", summaryMd.trim());
+        }
+        if (!assertionRows.isEmpty()) {
+            compact.put("assertions", assertionRows);
+        }
+        List<Object> hints = new ArrayList<Object>();
+        if (recordDirFile != null) {
+            hints.add(hint("open_file", recordDirPath, "Record directory"));
+            for (String bundle : bundles) {
+                hints.add(hint("open_file", bundle, "Failure bundle"));
+            }
+        }
+        if (!hints.isEmpty()) {
+            compact.put("hints", hints);
         }
         if (filterError != null && !filterError.trim().isEmpty()) {
             compact.put("filterError", filterError.trim());
@@ -212,6 +268,42 @@ final class DoAnythingRenderer {
         }
         sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
         return sb.toString();
+    }
+
+    private static Map<String, Object> hint(String action, String path, String label) {
+        Map<String, Object> h = new LinkedHashMap<String, Object>();
+        h.put("action", action);
+        if (path != null) {
+            h.put("path", path);
+        }
+        if (label != null) {
+            h.put("label", label);
+        }
+        return h;
+    }
+
+    private static void collectAssertionRows(List<Object> out, String caseName, List<Object> steps) {
+        for (int i = 0; i < steps.size(); i++) {
+            Map<String, Object> step = DoAnythingJson.asMap(steps.get(i));
+            String name = orEmpty(DoAnythingJson.asString(step.get("name")));
+            List<Object> assertions = DoAnythingJson.asList(step.get("assertions"));
+            for (int j = 0; j < assertions.size(); j++) {
+                Map<String, Object> a = DoAnythingJson.asMap(assertions.get(j));
+                if (Boolean.FALSE.equals(DoAnythingJson.asBoolean(a.get("passed")))) {
+                    Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    row.put("case", caseName);
+                    row.put("step", (i + 1) + " " + name);
+                    row.put("path", orEmpty(DoAnythingJson.asString(a.get("path"))));
+                    row.put("comparison", orEmpty(DoAnythingJson.asString(a.get("comparison"))));
+                    row.put("expected", DoAnythingJson.stringify(a.get("expected")));
+                    row.put("actual", DoAnythingJson.stringify(a.get("actual")));
+                    if (a.get("message") != null) {
+                        row.put("message", String.valueOf(a.get("message")));
+                    }
+                    out.add(row);
+                }
+            }
+        }
     }
 
     private static String renderLint(int exitCode, Map<String, Object> json) {
@@ -317,6 +409,10 @@ final class DoAnythingRenderer {
     }
 
     static String renderSession(String action, int exitCode, String stdout, String stderr) {
+        return renderSession(action, exitCode, stdout, stderr, null);
+    }
+
+    static String renderSession(String action, int exitCode, String stdout, String stderr, String sessionsDir) {
         Map<String, Object> json = DoAnythingJson.tryParseObject(stdout);
         if (json == null) {
             return renderFallback("do-anything session " + action, exitCode, stdout, stderr);
@@ -324,6 +420,7 @@ final class DoAnythingRenderer {
 
         boolean ok = Boolean.TRUE.equals(DoAnythingJson.asBoolean(json.get("ok"))) || exitCode == 0;
         String sessionId = DoAnythingJson.asString(json.get("session_id"));
+        boolean pausedForHuman = Boolean.TRUE.equals(DoAnythingJson.asBoolean(json.get("paused_for_human")));
 
         StringBuilder sb = new StringBuilder();
         sb.append("[do-anything session] ").append(ok ? "OK" : "FAIL")
@@ -338,8 +435,20 @@ final class DoAnythingRenderer {
         compact.put("ok", Boolean.valueOf(ok));
         compact.put("exitCode", Integer.valueOf(exitCode));
         compact.put("action", action);
+        compact.put("allowAi", Boolean.FALSE);
+        if (sessionsDir != null && !sessionsDir.trim().isEmpty()) {
+            compact.put("sessionsDir", sessionsDir.trim());
+        }
         if (sessionId != null) {
             compact.put("sessionId", sessionId);
+        }
+        if (!"list".equals(action) && !"start".equals(action) && sessionId != null && !sessionId.isEmpty()) {
+            compact.put("active", Boolean.valueOf(ok && ("start".equals(action) || "pause".equals(action)
+                    || "resume".equals(action) || "replay".equals(action) || "step".equals(action)
+                    || "act".equals(action) || "judge".equals(action) || "extract".equals(action) || "snapshot".equals(action))));
+        }
+        if (json.containsKey("paused_for_human")) {
+            compact.put("pausedForHuman", Boolean.valueOf(pausedForHuman));
         }
 
         if ("replay".equals(action)) {
@@ -373,10 +482,17 @@ final class DoAnythingRenderer {
             }
             compact.put("caseName", caseName);
             compact.put("exportedSteps", Long.valueOf(exported));
+            if (path != null && !path.trim().isEmpty()) {
+                List<Object> exportHints = new ArrayList<Object>();
+                exportHints.add(hint("open_file", path.trim(), "Exported YAML"));
+                compact.put("hints", exportHints);
+            }
         } else if ("list".equals(action)) {
             List<Object> sessions = DoAnythingJson.asList(json.get("sessions"));
             sb.append("Active:  ").append(sessions.size()).append(" session(s)\n");
             int shown = Math.min(sessions.size(), MAX_VISIBLE_STEPS);
+            List<Object> sessionList = new ArrayList<Object>();
+            List<Object> sessionHints = new ArrayList<Object>();
             for (int i = 0; i < shown; i++) {
                 Map<String, Object> item = DoAnythingJson.asMap(sessions.get(i));
                 String id = orEmpty(DoAnythingJson.asString(item.get("session_id")));
@@ -384,8 +500,25 @@ final class DoAnythingRenderer {
                     id = orEmpty(DoAnythingJson.asString(item.get("id")));
                 }
                 sb.append("  • ").append(id).append('\n');
+                Map<String, Object> entry = new LinkedHashMap<String, Object>();
+                entry.put("sessionId", id);
+                if (item.get("status") != null) {
+                    entry.put("status", item.get("status"));
+                }
+                sessionList.add(entry);
+                if (!id.isEmpty()) {
+                    Map<String, Object> h = hint("open_da_session", id, "Open live session");
+                    h.put("sessionId", id);
+                    sessionHints.add(h);
+                }
             }
             compact.put("count", Integer.valueOf(sessions.size()));
+            if (!sessionList.isEmpty()) {
+                compact.put("sessions", sessionList);
+            }
+            if (!sessionHints.isEmpty()) {
+                compact.put("hints", sessionHints);
+            }
         } else if ("step".equals(action)) {
             Map<String, Object> step = DoAnythingJson.asMap(json.get("step"));
             String stepName = orEmpty(DoAnythingJson.asString(step.get("name")));
@@ -402,6 +535,13 @@ final class DoAnythingRenderer {
             compact.put("status", stepStatus);
         } else if ("start".equals(action)) {
             sb.append("✓ Session started and ready for steps or replay.\n");
+        } else if ("pause".equals(action)) {
+            String pausedReason = DoAnythingJson.asString(json.get("paused_reason"));
+            sb.append(pausedReason != null && !pausedReason.trim().isEmpty()
+                    ? "✓ Session paused for human takeover: " + truncate(pausedReason.trim(), 160) + "\n"
+                    : "✓ Session paused for human takeover.\n");
+        } else if ("resume".equals(action)) {
+            sb.append("✓ Session resumed.\n");
         } else if ("stop".equals(action)) {
             sb.append("✓ Session stopped and resources released.\n");
         } else {
@@ -423,11 +563,22 @@ final class DoAnythingRenderer {
             compact.put("errorMessage", msg);
         }
 
+        if (sessionId != null && !sessionId.isEmpty() && compact.get("active") == Boolean.TRUE) {
+            List<Object> liveHints = new ArrayList<Object>();
+            Map<String, Object> live = hint("open_da_session", sessionId, "Open live session");
+            live.put("sessionId", sessionId);
+            liveHints.add(live);
+            compact.put("hints", liveHints);
+        }
         sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
         return sb.toString();
     }
 
     static String renderReport(int exitCode, String stdout, String stderr) {
+        return renderReport(exitCode, stdout, stderr, null);
+    }
+
+    static String renderReport(int exitCode, String stdout, String stderr, String summaryMd) {
         Map<String, Object> json = DoAnythingJson.tryParseObject(stdout);
         if (json == null) {
             return renderFallback("do-anything report", exitCode, stdout, stderr);
@@ -455,7 +606,38 @@ final class DoAnythingRenderer {
         if (!ok && stderr != null && !stderr.trim().isEmpty()) {
             sb.append("✗ Detail: ").append(truncate(firstLine(stderr), 200)).append('\n');
         }
-        sb.append("JSON: ").append(DoAnythingJson.stringify(json));
+        Map<String, Object> compact = new LinkedHashMap<String, Object>();
+        if (json.containsKey("ok")) {
+            compact.put("ok", json.get("ok"));
+        } else {
+            compact.put("ok", Boolean.valueOf(ok));
+        }
+        compact.put("exitCode", Integer.valueOf(exitCode));
+        compact.put("action", "build");
+        if (!reportPath.isEmpty()) {
+            compact.put("report", reportPath);
+            compact.put("reportPath", reportPath);
+        }
+        if (summaryMd != null && !summaryMd.trim().isEmpty()) {
+            compact.put("summaryMd", summaryMd.trim());
+        }
+        compact.put("cases", Long.valueOf(cases));
+        compact.put("passed", Long.valueOf(passed));
+        compact.put("failed", Long.valueOf(failed));
+        compact.put("errored", Long.valueOf(errors));
+        compact.put("images_embedded", Long.valueOf(images));
+        compact.put("bytes", Long.valueOf(bytes));
+        List<Object> hints = new ArrayList<Object>();
+        if (!reportPath.isEmpty() && reportPath.toLowerCase(Locale.ROOT).endsWith(".html")) {
+            hints.add(hint("open_in_preview", reportPath, "HTML evidence report"));
+        }
+        if (summaryMd != null && !summaryMd.trim().isEmpty()) {
+            hints.add(hint("open_file", summaryMd.trim(), "Markdown summary"));
+        }
+        if (!hints.isEmpty()) {
+            compact.put("hints", hints);
+        }
+        sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
         return sb.toString();
     }
 

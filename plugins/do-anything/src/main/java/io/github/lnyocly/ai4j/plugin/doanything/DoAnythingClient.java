@@ -8,6 +8,7 @@ import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -92,6 +93,10 @@ final class DoAnythingClient {
 
     static String executeRun(String argumentsJson) {
         Map<String, Object> args = DoAnythingJson.parseObjectOrEmpty(argumentsJson);
+        return redactOutput(executeRunInternal(args), args);
+    }
+
+    private static String executeRunInternal(Map<String, Object> args) {
         String mode = DoAnythingJson.asNonBlankString(args, "mode");
         mode = mode == null ? "run" : mode.toLowerCase(Locale.ROOT);
         if (!"run".equals(mode) && !"lint".equals(mode) && !"schema".equals(mode)) {
@@ -200,7 +205,15 @@ final class DoAnythingClient {
         if (res.ioError != null) {
             return DoAnythingRenderer.renderError("do-anything " + mode, "io_error", res.ioError);
         }
-        return DoAnythingRenderer.renderRun(mode, res.exitCode, res.stdout, res.stderr, recordDir);
+        boolean hasFilters = hasRepeatedValue(args.get("project"))
+                || hasRepeatedValue(args.get("suite"))
+                || hasRepeatedValue(args.get("layer"))
+                || hasRepeatedValue(args.get("tag"))
+                || hasRepeatedValue(args.get("skipTag"));
+        String summaryMd = DoAnythingJson.asNonBlankString(args, "summaryMd");
+        File recordDirFile = recordDir == null ? null : resolvePath(recordDir, workDir);
+        return DoAnythingRenderer.renderRun(mode, res.exitCode, res.stdout, res.stderr, recordDir,
+                allowAi, hasFilters, recordDirFile, summaryMd);
     }
 
     static String executeLint(String argumentsJson) {
@@ -216,6 +229,10 @@ final class DoAnythingClient {
 
     static String executeSession(String argumentsJson) {
         Map<String, Object> args = DoAnythingJson.parseObjectOrEmpty(argumentsJson);
+        return redactOutput(executeSessionInternal(args), args);
+    }
+
+    private static String executeSessionInternal(Map<String, Object> args) {
         String action = DoAnythingJson.asNonBlankString(args, "action");
         if (action == null) {
             return DoAnythingRenderer.renderError(
@@ -393,11 +410,16 @@ final class DoAnythingClient {
         if (res.ioError != null) {
             return DoAnythingRenderer.renderError("do-anything session", "io_error", res.ioError);
         }
-        return DoAnythingRenderer.renderSession(action, res.exitCode, res.stdout, res.stderr);
+        return DoAnythingRenderer.renderSession(action, res.exitCode, res.stdout, res.stderr,
+                DoAnythingJson.asNonBlankString(args, "sessionsDir"));
     }
 
     static String executeReport(String argumentsJson) {
         Map<String, Object> args = DoAnythingJson.parseObjectOrEmpty(argumentsJson);
+        return redactOutput(executeReportInternal(args), args);
+    }
+
+    private static String executeReportInternal(Map<String, Object> args) {
         String action = DoAnythingJson.asNonBlankString(args, "action");
         action = action == null ? "doctor" : action.toLowerCase(Locale.ROOT);
         File workDir = resolveWorkDir(DoAnythingJson.asNonBlankString(args, "workDir"));
@@ -430,6 +452,8 @@ final class DoAnythingClient {
             if (Boolean.TRUE.equals(DoAnythingJson.asBoolean(args.get("shareable")))) {
                 cmd.add("--shareable");
             }
+            appendOptionalFlag(cmd, "--summary-md", DoAnythingJson.asNonBlankString(args, "summaryMd"));
+            appendOptionalFlag(cmd, "--report-link", DoAnythingJson.asNonBlankString(args, "reportLink"));
             ExecResult res = commandRunner.run(cmd, workDir, timeoutSec);
             if (res.notFound) {
                 return DoAnythingRenderer.renderDoctor(false, bin, null, Collections.<String>emptyList(), res.ioError);
@@ -440,7 +464,8 @@ final class DoAnythingClient {
             if (res.ioError != null) {
                 return DoAnythingRenderer.renderError("do-anything report", "io_error", res.ioError);
             }
-            return DoAnythingRenderer.renderReport(res.exitCode, res.stdout, res.stderr);
+            return DoAnythingRenderer.renderReport(res.exitCode, res.stdout, res.stderr,
+                    DoAnythingJson.asNonBlankString(args, "summaryMd"));
         }
 
         if ("compare".equals(action)) {
@@ -494,38 +519,92 @@ final class DoAnythingClient {
         if ("run".equals(sub) || "lint".equals(sub)) {
             if (tokens.size() < 2) {
                 return DoAnythingRenderer.renderError(
-                        "do-anything", "missing_target", "Usage: /da " + sub + " <case.yaml|dir> [--var k=v] [--record dir]");
+                        "do-anything", "missing_target", "Usage: /da " + sub + " <case.yaml|dir|--config da.yaml> [--var k=v] [--record dir]");
             }
             Map<String, Object> payload = new java.util.LinkedHashMap<String, Object>();
             payload.put("mode", sub);
-            payload.put("target", tokens.get(1));
             List<String> vars = new ArrayList<String>();
             List<String> tags = new ArrayList<String>();
-            for (int i = 2; i < tokens.size(); i++) {
+            List<String> projects = new ArrayList<String>();
+            List<String> suites = new ArrayList<String>();
+            List<String> layers = new ArrayList<String>();
+            List<String> skipTags = new ArrayList<String>();
+            List<String> positional = new ArrayList<String>();
+            for (int i = 1; i < tokens.size(); i++) {
+                String tok = tokens.get(i);
+                if (tok.startsWith("--")) {
+                    break;
+                }
+                positional.add(tok);
+            }
+            if (!positional.isEmpty()) {
+                payload.put("target", positional.get(0));
+            }
+            for (int i = 1 + positional.size(); i < tokens.size(); i++) {
                 String tok = tokens.get(i);
                 if ("--var".equals(tok) && i + 1 < tokens.size()) {
                     vars.add(tokens.get(++i));
                 } else if ("--vars-file".equals(tok) && i + 1 < tokens.size()) {
                     payload.put("varsFile", tokens.get(++i));
+                } else if ("--config".equals(tok) && i + 1 < tokens.size()) {
+                    payload.put("config", tokens.get(++i));
                 } else if ("--record".equals(tok) && i + 1 < tokens.size()) {
                     payload.put("recordDir", tokens.get(++i));
+                } else if ("--project".equals(tok) && i + 1 < tokens.size()) {
+                    projects.add(tokens.get(++i));
+                } else if ("--suite".equals(tok) && i + 1 < tokens.size()) {
+                    suites.add(tokens.get(++i));
+                } else if ("--layer".equals(tok) && i + 1 < tokens.size()) {
+                    layers.add(tokens.get(++i));
                 } else if ("--tag".equals(tok) && i + 1 < tokens.size()) {
                     tags.add(tokens.get(++i));
+                } else if ("--skip-tag".equals(tok) && i + 1 < tokens.size()) {
+                    skipTags.add(tokens.get(++i));
                 } else if ("--jobs".equals(tok) && i + 1 < tokens.size()) {
                     payload.put("jobs", tokens.get(++i));
+                } else if ("--bail".equals(tok)) {
+                    payload.put("bail", Boolean.TRUE);
+                } else if ("--summary-md".equals(tok) && i + 1 < tokens.size()) {
+                    payload.put("summaryMd", tokens.get(++i));
+                } else if ("--report-link".equals(tok) && i + 1 < tokens.size()) {
+                    payload.put("reportLink", tokens.get(++i));
+                } else if ("--allow-ai".equals(tok)) {
+                    payload.put("allowAi", Boolean.TRUE);
+                } else if ("--model".equals(tok) && i + 1 < tokens.size()) {
+                    payload.put("model", tokens.get(++i));
+                } else if ("--against".equals(tok) && i + 1 < tokens.size()) {
+                    payload.put("against", tokens.get(++i));
+                } else if ("--allow-weaken".equals(tok) && i + 1 < tokens.size()) {
+                    payload.put("allowWeaken", tokens.get(++i));
+                } else if ("--human-approved".equals(tok)) {
+                    payload.put("humanApproved", Boolean.TRUE);
                 } else if ("--no-bundle".equals(tok)) {
                     payload.put("noBundle", Boolean.TRUE);
                 } else if ("--trace-steps".equals(tok)) {
                     payload.put("traceSteps", Boolean.TRUE);
+                } else if ("--bundle-dir".equals(tok) && i + 1 < tokens.size()) {
+                    payload.put("bundleDir", tokens.get(++i));
                 }
             }
             if (!vars.isEmpty()) {
                 payload.put("vars", vars);
             }
+            if (!projects.isEmpty()) {
+                payload.put("project", projects.size() == 1 ? projects.get(0) : projects);
+            }
+            if (!suites.isEmpty()) {
+                payload.put("suite", suites.size() == 1 ? suites.get(0) : suites);
+            }
+            if (!layers.isEmpty()) {
+                payload.put("layer", layers.size() == 1 ? layers.get(0) : layers);
+            }
             if (!tags.isEmpty()) {
                 payload.put("tag", tags);
             }
-            return executeRun(DoAnythingJson.stringify(payload));
+            if (!skipTags.isEmpty()) {
+                payload.put("skipTag", skipTags);
+            }
+            return "lint".equals(sub) ? executeLint(DoAnythingJson.stringify(payload)) : executeRun(DoAnythingJson.stringify(payload));
         }
         if ("report".equals(sub)) {
             if (tokens.size() < 2) {
@@ -639,7 +718,18 @@ final class DoAnythingClient {
         if (res.ioError != null) {
             return DoAnythingRenderer.renderError("do-anything record", "io_error", res.ioError);
         }
-        return DoAnythingRenderer.renderRecord(res.exitCode, res.stdout, res.stderr);
+        Map<String, Object> recordArgs = new LinkedHashMap<String, Object>();
+        List<String> recordSecrets = new ArrayList<String>();
+        for (int i = 1; i < tokens.size(); i++) {
+            String tok = tokens.get(i);
+            if ("--password".equals(tok) || "--token".equals(tok) || "--secret".equals(tok)) {
+                if (i + 1 < tokens.size()) {
+                    recordSecrets.add(tokens.get(++i));
+                }
+            }
+        }
+        recordArgs.put("secrets", recordSecrets);
+        return redactOutput(DoAnythingRenderer.renderRecord(res.exitCode, res.stdout, res.stderr), recordArgs);
     }
 
     private static List<String> detectDrivers(String bin, File workDir) {
@@ -714,6 +804,136 @@ final class DoAnythingClient {
             }
         }
         return false;
+    }
+
+    static File resolvePath(String rawPath, File workDir) {
+        if (rawPath == null || rawPath.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = rawPath.trim();
+        File file = new File(trimmed);
+        if (file.isAbsolute() || workDir == null) {
+            return file;
+        }
+        return new File(workDir, trimmed);
+    }
+
+    static Map<String, Object> readJsonFile(File file) {
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        InputStream in = null;
+        try {
+            in = new java.io.FileInputStream(file);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            return DoAnythingJson.tryParseObject(new String(out.toByteArray(), UTF8));
+        } catch (IOException ignored) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                    // Ignore close error.
+                }
+            }
+        }
+    }
+
+    /**
+     * Redacts credential-like argument values and resolved {@code ${env:NAME}}
+     * values from plugin output as a defense-in-depth layer over {@code da}'s
+     * own secret redaction.
+     */
+    static String redactOutput(String output, Map<String, Object> args) {
+        if (output == null || output.isEmpty()) {
+            return output == null ? "" : output;
+        }
+        Set<String> secrets = new LinkedHashSet<String>();
+        collectSecrets(args, secrets);
+        if (secrets.isEmpty()) {
+            return output;
+        }
+        List<String> ordered = new ArrayList<String>(secrets);
+        Collections.sort(ordered, new java.util.Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return Integer.compare(b.length(), a.length());
+            }
+        });
+        String redacted = output;
+        for (String secret : ordered) {
+            redacted = redacted.replace(secret, "***");
+        }
+        return redacted;
+    }
+
+    private static void collectSecrets(Object value, Set<String> secrets) {
+        if (value instanceof Map) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+                String key = entry.getKey() == null ? "" : String.valueOf(entry.getKey()).toLowerCase(Locale.ROOT);
+                Object item = entry.getValue();
+                if (isSensitiveKey(key)) {
+                    collectStrings(item, secrets);
+                }
+                collectSecrets(item, secrets);
+            }
+        } else if (value instanceof List) {
+            for (Object item : (List<?>) value) {
+                collectSecrets(item, secrets);
+            }
+        } else if (value instanceof String) {
+            collectEnvReferences((String) value, secrets);
+        }
+    }
+
+    private static void collectStrings(Object value, Set<String> secrets) {
+        if (value instanceof String) {
+            addSecret((String) value, secrets);
+        } else if (value instanceof Map) {
+            for (Object item : ((Map<?, ?>) value).values()) {
+                collectStrings(item, secrets);
+            }
+        } else if (value instanceof List) {
+            for (Object item : (List<?>) value) {
+                collectStrings(item, secrets);
+            }
+        }
+    }
+
+    private static boolean isSensitiveKey(String key) {
+        return key.contains("password") || key.contains("passwd") || key.contains("secret")
+                || key.contains("token") || key.contains("credential") || key.contains("apikey")
+                || key.contains("api_key") || key.equals("pin");
+    }
+
+    private static void collectEnvReferences(String text, Set<String> secrets) {
+        if (text == null) {
+            return;
+        }
+        int idx = 0;
+        while ((idx = text.indexOf("${env:", idx)) >= 0) {
+            int end = text.indexOf('}', idx + 6);
+            if (end < 0) {
+                break;
+            }
+            String name = text.substring(idx + 6, end).trim();
+            if (!name.isEmpty()) {
+                addSecret(System.getenv(name), secrets);
+            }
+            idx = end + 1;
+        }
+    }
+
+    private static void addSecret(String value, Set<String> secrets) {
+        if (value != null && value.trim().length() >= 3) {
+            secrets.add(value);
+        }
     }
 
     private static void appendOptionalFlag(List<String> cmd, String flag, String value) {

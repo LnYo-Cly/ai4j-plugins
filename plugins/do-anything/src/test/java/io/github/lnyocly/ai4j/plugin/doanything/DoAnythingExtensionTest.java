@@ -570,4 +570,401 @@ public class DoAnythingExtensionTest {
             DoAnythingClient.resetCommandRunnerForTest();
         }
     }
+
+    @Test
+    public void runOutputExposesStructuredFieldsAndManifestFixtureHints() throws Exception {
+        File tmpDir = File.createTempFile("da-structured-test", "");
+        Assert.assertTrue(tmpDir.delete());
+        Assert.assertTrue(tmpDir.mkdirs());
+        File recordDir = new File(tmpDir, "rec");
+        Assert.assertTrue(recordDir.mkdirs());
+        try {
+            java.io.FileWriter fw = new java.io.FileWriter(new File(recordDir, "manifest.json"), false);
+            fw.write("{\"schema_version\":1,\"da_version\":\"0.3.14\",\"allow_ai\":true,\"ai_calls\":0,"
+                    + "\"coverage_scope\":\"partial\",\"cases_digest\":\"abc123\",\"exit_code\":1}");
+            fw.close();
+
+            final List<List<String>> recorded = new ArrayList<List<String>>();
+            DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+                @Override
+                public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                    recorded.add(new ArrayList<String>(command));
+                    String failJson = "{\"ok\":false,\"summary\":{\"cases\":1,\"cases_passed\":0,\"cases_failed\":1,"
+                            + "\"cases_errored\":0,\"steps\":2,\"steps_passed\":1,\"duration_ms\":118},"
+                            + "\"cases\":[{\"file\":\"cases/fail.yaml\",\"name\":\"order_verify\",\"status\":\"failed\","
+                            + "\"duration_ms\":118,\"bundle\":\".da/bundles/order_verify\","
+                            + "\"steps\":[{\"name\":\"create\",\"status\":\"passed\"},"
+                            + "{\"name\":\"check_db\",\"status\":\"failed\",\"assertions\":[{\"path\":\"rows[0].status\","
+                            + "\"comparison\":\"equals\",\"expected\":\"paid\",\"actual\":\"pending\",\"passed\":false}]}]}]}";
+                    return DoAnythingClient.ExecResult.ok(1, failJson, "");
+                }
+            });
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor executor = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+
+            String out = executor.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"config\":\"da.yaml\",\"project\":\"shop\",\"layer\":[\"api\",\"contract\"],\"jobs\":2,\"bail\":true,"
+                            + "\"recordDir\":\"" + escapeJson(recordDir.getAbsolutePath()) + "\","
+                            + "\"summaryMd\":\"out/summary.md\"}"));
+            Assert.assertTrue(out, out.contains("[do-anything] FAIL"));
+            String jsonLine = out.substring(out.indexOf("JSON: ") + 6);
+            java.util.Map<String, Object> parsed = DoAnythingJson.parseObjectOrEmpty(jsonLine);
+            Assert.assertEquals(Boolean.FALSE, parsed.get("ok"));
+            Assert.assertEquals(Long.valueOf(1), parsed.get("exitCode"));
+            Assert.assertEquals(Boolean.TRUE, parsed.get("allowAi"));
+            Assert.assertEquals("partial", parsed.get("coverageScope"));
+            Assert.assertEquals(recordDir.getAbsolutePath().replace('\\', '/') + "/manifest.json",
+                    String.valueOf(parsed.get("manifestPath")).replace('\\', '/'));
+            Assert.assertEquals(recordDir.getAbsolutePath().replace('\\', '/'),
+                    String.valueOf(parsed.get("recordDir")).replace('\\', '/'));
+            Assert.assertTrue(String.valueOf(parsed.get("bundles")), String.valueOf(parsed.get("bundles")).contains(".da/bundles/order_verify"));
+            List<Object> assertions = DoAnythingJson.asList(parsed.get("assertions"));
+            Assert.assertEquals(1, assertions.size());
+            java.util.Map<String, Object> row = DoAnythingJson.asMap(assertions.get(0));
+            Assert.assertEquals("order_verify", row.get("case"));
+            Assert.assertEquals("2 check_db", row.get("step"));
+            Assert.assertEquals("rows[0].status", row.get("path"));
+            Assert.assertEquals("equals", row.get("comparison"));
+            Assert.assertEquals("\"paid\"", row.get("expected"));
+            Assert.assertEquals("\"pending\"", row.get("actual"));
+            List<Object> hints = DoAnythingJson.asList(parsed.get("hints"));
+            Assert.assertEquals(2, hints.size());
+            Assert.assertEquals("open_file", DoAnythingJson.asMap(hints.get(0)).get("action"));
+            Assert.assertEquals("open_file", DoAnythingJson.asMap(hints.get(1)).get("action"));
+            Assert.assertEquals("out/summary.md", parsed.get("summaryMd"));
+            Assert.assertTrue(out.contains("Summary: out/summary.md"));
+            Assert.assertTrue(recorded.get(0).contains("--allow-ai") == false);
+        } finally {
+            deleteRecursively(tmpDir);
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void reportBuildEmitsReportPathAndDesktopHints() throws Exception {
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"report\":\"out/report.html\",\"cases\":3,\"passed\":3,\"failed\":0,\"errors\":0,\"images_embedded\":4,\"bytes\":15360}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_report");
+            ExtensionToolExecutor executor = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_report");
+            String out = executor.execute(new ExtensionToolCall("plugin__do-anything__da_report",
+                    "{\"action\":\"build\",\"recordDir\":\"out/rec\",\"outPath\":\"out/report.html\",\"summaryMd\":\"out/summary.md\",\"reportLink\":\"out/report.html\"}"));
+            Assert.assertTrue(out, out.contains("[do-anything report] OK"));
+            java.util.Map<String, Object> parsed = DoAnythingJson.parseObjectOrEmpty(out.substring(out.indexOf("JSON: ") + 6));
+            Assert.assertEquals("out/report.html", parsed.get("report"));
+            Assert.assertEquals("out/report.html", parsed.get("reportPath"));
+            Assert.assertEquals(Long.valueOf(0), parsed.get("exitCode"));
+            List<Object> hints = DoAnythingJson.asList(parsed.get("hints"));
+            Assert.assertEquals(2, hints.size());
+            Assert.assertEquals("open_in_preview", DoAnythingJson.asMap(hints.get(0)).get("action"));
+            Assert.assertEquals("out/report.html", DoAnythingJson.asMap(hints.get(0)).get("path"));
+            Assert.assertEquals("open_file", DoAnythingJson.asMap(hints.get(1)).get("action"));
+            Assert.assertEquals("out/summary.md", DoAnythingJson.asMap(hints.get(1)).get("path"));
+            Assert.assertEquals("out/summary.md", parsed.get("summaryMd"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void sessionPauseResumeAndListEmitActiveSessionHints() throws Exception {
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                if (command.contains("pause")) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"session_id\":\"s-42\",\"paused_for_human\":true,\"paused_at_ms\":1,\"paused_reason\":\"human takeover\"}",
+                            "");
+                }
+                if (command.contains("resume")) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"session_id\":\"s-42\",\"paused_for_human\":false}", "");
+                }
+                if (command.contains("list")) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"sessions\":[{\"id\":\"s-42\",\"status\":\"active\"}],\"reaped\":[],\"errors\":[]}", "");
+                }
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"session_id\":\"s-42\",\"errors\":[]}", "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_session");
+            ExtensionToolExecutor executor = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_session");
+
+            String pauseOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
+                    "{\"action\":\"pause\",\"sessionId\":\"s-42\",\"reason\":\"human takeover\",\"sessionsDir\":\"tmp/sess\"}"));
+            Assert.assertTrue(pauseOut, pauseOut.contains("Session paused for human takeover: human takeover"));
+            java.util.Map<String, Object> pauseJson = DoAnythingJson.parseObjectOrEmpty(pauseOut.substring(pauseOut.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Boolean.TRUE, pauseJson.get("pausedForHuman"));
+            Assert.assertEquals("s-42", pauseJson.get("sessionId"));
+            Assert.assertEquals(Boolean.TRUE, pauseJson.get("active"));
+            Assert.assertEquals("tmp/sess", pauseJson.get("sessionsDir"));
+            Assert.assertEquals("open_da_session", DoAnythingJson.asMap(DoAnythingJson.asList(pauseJson.get("hints")).get(0)).get("action"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "session", "--sessions-dir", "tmp/sess",
+                    "pause", "s-42", "--reason", "human takeover"), recorded.get(0));
+
+            String resumeOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
+                    "{\"action\":\"resume\",\"sessionId\":\"s-42\"}"));
+            Assert.assertTrue(resumeOut, resumeOut.contains("Session resumed"));
+            java.util.Map<String, Object> resumeJson = DoAnythingJson.parseObjectOrEmpty(resumeOut.substring(resumeOut.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Boolean.FALSE, resumeJson.get("pausedForHuman"));
+            Assert.assertEquals(Boolean.TRUE, resumeJson.get("active"));
+
+            String listOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session", "{\"action\":\"list\"}"));
+            Assert.assertTrue(listOut, listOut.contains("Active:  1 session(s)"));
+            java.util.Map<String, Object> listJson = DoAnythingJson.parseObjectOrEmpty(listOut.substring(listOut.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Long.valueOf(1), listJson.get("count"));
+            Assert.assertEquals("s-42", DoAnythingJson.asMap(DoAnythingJson.asList(listJson.get("sessions")).get(0)).get("sessionId"));
+            Assert.assertEquals("open_da_session", DoAnythingJson.asMap(DoAnythingJson.asList(listJson.get("hints")).get(0)).get("action"));
+
+            String stopOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
+                    "{\"action\":\"stop\",\"sessionId\":\"s-42\"}"));
+            java.util.Map<String, Object> stopJson = DoAnythingJson.parseObjectOrEmpty(stopOut.substring(stopOut.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Boolean.FALSE, stopJson.get("active"));
+            Assert.assertTrue(DoAnythingJson.asList(stopJson.get("hints")).isEmpty());
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void outputsRedactSecretsFromArgumentsAndEnvReferences() throws Exception {
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                return DoAnythingClient.ExecResult.ok(1,
+                        "{\"ok\":false,\"summary\":{\"cases\":1,\"cases_passed\":0,\"cases_failed\":1,\"cases_errored\":0,\"steps\":1,\"steps_passed\":0,\"duration_ms\":5},"
+                                + "\"cases\":[{\"file\":\"cases/login.yaml\",\"name\":\"login\",\"status\":\"failed\",\"duration_ms\":5,"
+                                + "\"steps\":[{\"name\":\"login\",\"status\":\"failed\",\"assertions\":[{\"path\":\"$.body.token\","
+                                + "\"comparison\":\"equals\",\"expected\":\"tok-SUPERSECRET-123\",\"actual\":\"WpSecretValue9\",\"passed\":false}]}]}]}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor executor = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+            String out = executor.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"target\":\"cases/login.yaml\",\"vars\":{\"apiToken\":\"tok-SUPERSECRET-123\",\"password\":\"WpSecretValue9\"}}"));
+            Assert.assertFalse("Secret argument values must be redacted", out.contains("tok-SUPERSECRET-123"));
+            Assert.assertFalse("Secret argument values must be redacted", out.contains("WpSecretValue9"));
+            Assert.assertTrue(out, out.contains("***"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void slashCommandForwardsNewSelectorsAndGuardsAllowWeaken() throws Exception {
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                if (command.contains("lint")) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"files\":1,\"cases\":[{}],\"errors\":[]}", "");
+                }
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"summary\":{\"cases\":1,\"cases_passed\":1,\"cases_failed\":0,\"cases_errored\":0,\"steps\":1,\"steps_passed\":1,\"duration_ms\":5},\"cases\":[]}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything");
+            ExtensionCommandHandler handler = registry.snapshot().getCommandHandlers().get("da");
+
+            String run = handler.handle(new ExtensionCommandRequest("da",
+                    "run --config da.yaml --project shop --project billing --layer api --layer contract --bail --jobs 2 --summary-md out/summary.md --report-link out/report.html"));
+            Assert.assertTrue(run, run.contains("[do-anything] PASS"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "run", "--config", "da.yaml",
+                    "--project", "shop", "--project", "billing",
+                    "--layer", "api", "--layer", "contract", "--jobs", "2", "--bail",
+                    "--summary-md", "out/summary.md", "--report-link", "out/report.html"), recorded.get(0));
+
+            String unapproved = handler.handle(new ExtensionCommandRequest("da",
+                    "lint cases --against base.yaml --allow-weaken \"contract change\""));
+            Assert.assertTrue(unapproved, unapproved.contains("\"error\":\"human_approval_required\""));
+            Assert.assertEquals(1, recorded.size());
+
+            String approved = handler.handle(new ExtensionCommandRequest("da",
+                    "lint cases --against base.yaml --allow-weaken \"contract change\" --human-approved"));
+            Assert.assertTrue(approved, approved.contains("[do-anything lint] OK"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "cases", "--against", "base.yaml",
+                    "--allow-weaken", "contract change"), recorded.get(1));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void resourcesAndRegistryDescribeSelectorsHintsIsolationAndSafety() throws Exception {
+        String skill = readResource("skills/do-anything/SKILL.md");
+        String prompt = readResource("prompts/do-anything-automation.md");
+        String readme = new String(java.nio.file.Files.readAllBytes(new File("README.md").toPath()), "UTF-8");
+        for (String text : new String[]{skill, prompt, readme}) {
+            Assert.assertTrue("--config must be documented", text.contains("--config"));
+            Assert.assertTrue("--jobs isolation with ${worker_id} must be documented", text.contains("${worker_id}"));
+            Assert.assertTrue("--allow-ai opt-in must be documented", text.contains("--allow-ai"));
+            Assert.assertTrue("--allow-weaken human approval must be documented", text.contains("--allow-weaken"));
+            Assert.assertTrue("WitnessRunner independence must be documented", text.contains("WitnessRunner"));
+            Assert.assertTrue("pause/resume takeover must be documented", text.contains("pause"));
+            Assert.assertTrue("resume must be documented", text.contains("resume"));
+        }
+        for (String text : new String[]{skill, prompt}) {
+            Assert.assertTrue("open_in_preview hint contract must be documented", text.contains("open_in_preview"));
+            Assert.assertTrue("open_da_session hint contract must be documented", text.contains("open_da_session"));
+            Assert.assertTrue("ai4j-harness decoupling must be documented", text.contains("ai4j-harness"));
+        }
+        // L0 -> api,contract -> UI discipline in skill
+        Assert.assertTrue(skill.contains("layer: [\"api\", \"contract\"]"));
+        Assert.assertTrue(skill.contains("layer: \"ui\"") || skill.contains("--layer ui"));
+
+        File registryFile = new File("../../registry.json");
+        if (registryFile.isFile()) {
+            String registry = new String(java.nio.file.Files.readAllBytes(registryFile.toPath()), "UTF-8");
+            int idx = registry.indexOf("\"id\": \"do-anything\"");
+            Assert.assertTrue("do-anything entry present in registry.json", idx >= 0);
+            int end = registry.indexOf("\"sourceType\"", idx);
+            String entry = registry.substring(idx, end);
+            Assert.assertTrue(entry.contains("da_lint"));
+            Assert.assertTrue(entry.contains("da_run"));
+            Assert.assertTrue(entry.contains("open_in_preview"));
+            Assert.assertTrue(entry.contains("open_da_session"));
+            Assert.assertTrue(entry.contains("allowAi"));
+        }
+        String pom = new String(java.nio.file.Files.readAllBytes(new File("pom.xml").toPath()), "UTF-8");
+        Assert.assertFalse("Plugin must never depend on ai4j-harness", pom.contains("ai4j-harness"));
+    }
+
+    @Test
+    public void realDaCliWhenInstalledMatchesSelectorAndStructuredContract() throws Exception {
+        File daBin = new File(System.getenv("DA_BIN") != null && !System.getenv("DA_BIN").trim().isEmpty()
+                ? System.getenv("DA_BIN").trim() : "da");
+        File defaultInstall = new File(System.getProperty("user.home"), "AppData/Local/Programs/da/da.exe");
+        File executable = daBin.isFile() ? daBin : (System.getProperty("os.name", "").toLowerCase().contains("win")
+                && defaultInstall.isFile() ? defaultInstall : null);
+        if (executable == null) {
+            return; // Unverified on hosts without an installed da binary.
+        }
+        File tmpDir = File.createTempFile("da-real-test", "");
+        Assert.assertTrue(tmpDir.delete());
+        Assert.assertTrue(tmpDir.mkdirs());
+        try {
+            java.io.File cases = new File(tmpDir, "cases");
+            Assert.assertTrue(cases.mkdirs());
+            java.io.FileWriter fw = new java.io.FileWriter(new File(cases, "probe.yaml"), false);
+            fw.write("name: probe_case\nproject: demo\nsuite: smoke\nlayer: api\ntags: [fast]\nsteps:\n"
+                    + "  - cli.run:\n      command: cmd\n      args: [\"/c\", \"echo ok\"]\n    expect:\n"
+                    + "      - path: \"$.exit_code\"\n        equals: 0\n");
+            fw.close();
+            java.io.FileWriter cfg = new java.io.FileWriter(new File(tmpDir, "da.yaml"), false);
+            cfg.write("version: 1\nprojects:\n  demo:\n    paths:\n      - cases\n    layer: api\n");
+            cfg.close();
+            String oldProp = System.getProperty(DoAnythingClient.BIN_PROP);
+            System.setProperty(DoAnythingClient.BIN_PROP, executable.getAbsolutePath());
+            try {
+                ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                        .enable("do-anything")
+                        .exposeTool("plugin__do-anything__da_run")
+                        .exposeTool("plugin__do-anything__da_lint")
+                        .exposeTool("plugin__do-anything__da_report");
+                ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+                ExtensionToolExecutor lintExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_lint");
+                ExtensionToolExecutor reportExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_report");
+                File recordDir = new File(tmpDir, "rec");
+                File summary = new File(tmpDir, "summary.md");
+                String runOut = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                        "{\"workDir\":\"" + escapeJson(tmpDir.getAbsolutePath()) + "\",\"config\":\"da.yaml\","
+                                + "\"project\":\"demo\",\"suite\":\"smoke\",\"layer\":\"api\",\"tag\":\"fast\","
+                                + "\"skipTag\":\"slow\",\"jobs\":2,\"bail\":true,"
+                                + "\"recordDir\":\"" + escapeJson(recordDir.getAbsolutePath()) + "\","
+                                + "\"summaryMd\":\"" + escapeJson(summary.getAbsolutePath()) + "\","
+                                + "\"reportLink\":\"out/report.html\"}"));
+                Assert.assertTrue(runOut, runOut.contains("[do-anything] PASS"));
+                java.util.Map<String, Object> runJson = DoAnythingJson.parseObjectOrEmpty(runOut.substring(runOut.indexOf("JSON: ") + 6));
+                Assert.assertEquals(Boolean.TRUE, runJson.get("ok"));
+                Assert.assertEquals(Long.valueOf(0), runJson.get("exitCode"));
+                Assert.assertEquals(Boolean.FALSE, runJson.get("allowAi"));
+                Assert.assertEquals("partial", runJson.get("coverageScope"));
+                Assert.assertTrue("summary file must exist", summary.isFile());
+                Assert.assertFalse("No implicit --allow-ai", runJson.toString().contains("allowAi\":true"));
+
+                String lintOut = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                        "{\"workDir\":\"" + escapeJson(tmpDir.getAbsolutePath()) + "\","
+                                + "\"config\":\"da.yaml\",\"project\":\"demo\",\"against\":\"cases\"}"));
+                Assert.assertTrue(lintOut, lintOut.contains("[do-anything lint] OK"));
+
+                String mixedOut = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                        "{\"workDir\":\"" + escapeJson(tmpDir.getAbsolutePath()) + "\",\"target\":\"cases\","
+                                + "\"config\":\"da.yaml\",\"project\":\"demo\"}"));
+                Assert.assertTrue("da rejects mixing positional target with --config; plugin must surface exitCode 2: " + mixedOut,
+                        mixedOut.contains("\"exitCode\":2"));
+
+                String reportOut = reportExec.execute(new ExtensionToolCall("plugin__do-anything__da_report",
+                        "{\"action\":\"build\",\"workDir\":\"" + escapeJson(tmpDir.getAbsolutePath()) + "\","
+                                + "\"recordDir\":\"" + escapeJson(recordDir.getAbsolutePath()) + "\","
+                                + "\"outPath\":\"" + escapeJson(new File(tmpDir, "report.html").getAbsolutePath()) + "\"}"));
+                Assert.assertTrue(reportOut, reportOut.contains("[do-anything report] OK"));
+                Assert.assertTrue(reportOut, reportOut.contains("open_in_preview"));
+            } finally {
+                if (oldProp == null) {
+                    System.clearProperty(DoAnythingClient.BIN_PROP);
+                } else {
+                    System.setProperty(DoAnythingClient.BIN_PROP, oldProp);
+                }
+            }
+        } finally {
+            deleteRecursively(tmpDir);
+        }
+    }
+
+    private static String readResource(String path) throws Exception {
+        java.io.InputStream in = DoAnythingExtensionTest.class.getClassLoader().getResourceAsStream(path);
+        Assert.assertNotNull("Missing resource " + path, in);
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), "UTF-8");
+        } finally {
+            in.close();
+        }
+    }
+
+    private static String escapeJson(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        file.delete();
+    }
 }

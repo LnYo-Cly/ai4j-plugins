@@ -80,6 +80,31 @@
       "author": "LnYo-Cly",
       "tags": ["rpa", "testing", "browser", "desktop", "android", "e2e", "official"],
       "capabilities": ["tool", "command", "skill", "prompt"],
+      "tools": ["da_run", "da_lint", "da_session", "da_report"],
+      "structuredResult": {
+        "jsonTrailer": "JSON:",
+        "fields": ["exitCode", "allowAi", "coverageScope", "report", "reportPath", "recordDir", "manifestPath", "sessionId", "bundles", "assertions", "hints"],
+        "desktopActions": {
+          "open_in_preview": "report.html HTML evidence report",
+          "open_da_session": "active or paused da sessionId",
+          "open_file": "YAML/JSON/bundles/record directories/Markdown summaries"
+        },
+        "redaction": "credential-like argument values and resolved ${env:NAME} values are redacted to *** in plugin output"
+      },
+      "safety": {
+        "allowAiDefault": false,
+        "allowWeakenRequiresHumanApproval": true,
+        "witnessRunnerIndependent": true,
+        "harnessDependency": "none"
+      },
+      "daCompatibility": {
+        "verifiedCli": "0.3.14-0.3.15",
+        "selectors": ["config", "project", "suite", "layer", "tag", "skipTag"],
+        "runFlags": ["jobs", "bail", "summaryMd", "reportLink", "recordDir", "traceSteps", "noBundle", "bundleDir"],
+        "lintFlags": ["against", "allowWeaken"],
+        "sessionActions": ["start", "step", "snapshot", "replay", "act", "judge", "extract", "export", "pause", "resume", "stop", "list"],
+        "optional": ["manifest.json coverage_scope/allow_ai/cases_digest when written by da", "da list intentionally omitted until shipped"]
+      },
       "minAi4j": "2.6.0",
       "maven": "io.github.lnyo-cly.community:ai4j-plugin-do-anything:1.0.0",
       "env": [
