@@ -23,6 +23,7 @@ public final class DoAnythingExtension implements Ai4jExtension {
 
     public static final String EXTENSION_ID = "do-anything";
     public static final String TOOL_RUN = "da_run";
+    public static final String TOOL_LINT = "da_lint";
     public static final String TOOL_SESSION = "da_session";
     public static final String TOOL_REPORT = "da_report";
     public static final String COMMAND_NAME = "da";
@@ -53,6 +54,13 @@ public final class DoAnythingExtension implements Ai4jExtension {
             @Override
             public String execute(ExtensionToolCall call) {
                 return DoAnythingClient.executeRun(call == null ? null : call.getArguments());
+            }
+        });
+
+        context.tools().register(lintToolSpec(), new ExtensionToolExecutor() {
+            @Override
+            public String execute(ExtensionToolCall call) {
+                return DoAnythingClient.executeLint(call == null ? null : call.getArguments());
             }
         });
 
@@ -96,19 +104,49 @@ public final class DoAnythingExtension implements Ai4jExtension {
                 .description("Run, lint, or inspect schema of deterministic do-anything (da) YAML cases across HTTP, CLI, SQL, Redis, Browser, Desktop, and Android.")
                 .inputSchema("{\"type\":\"object\",\"properties\":{"
                         + "\"mode\":{\"type\":\"string\",\"description\":\"Execution mode: run (default), lint, or schema.\"},"
-                        + "\"target\":{\"type\":\"string\",\"description\":\"Path to a YAML case file or directory (required for run and lint).\"},"
+                        + "\"target\":{\"type\":\"string\",\"description\":\"Path to a YAML case file or directory (optional when config or project selects cases; required otherwise for run and lint).\"},"
+                        + "\"config\":{\"type\":\"string\",\"description\":\"Workspace config file such as da.yaml (--config).\"},"
                         + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides passed as --var name=value.\"},"
                         + "\"varsFile\":{\"type\":\"string\",\"description\":\"Optional YAML variables file passed as --vars-file.\"},"
-                        + "\"project\":{\"type\":\"string\",\"description\":\"Optional project filter (--project).\"},"
-                        + "\"suite\":{\"type\":\"string\",\"description\":\"Optional suite filter (--suite).\"},"
-                        + "\"layer\":{\"type\":\"string\",\"description\":\"Optional layer filter (--layer).\"},"
-                        + "\"tag\":{\"type\":\"string\",\"description\":\"Optional tag filter (--tag).\"},"
-                        + "\"skipTag\":{\"type\":\"string\",\"description\":\"Optional excluded tag filter (--skip-tag).\"},"
+                        + "\"project\":{\"type\":\"string\",\"description\":\"Optional project filter (--project); an array of strings passes the flag repeatedly.\"},"
+                        + "\"suite\":{\"type\":\"string\",\"description\":\"Optional suite filter (--suite); an array of strings passes the flag repeatedly.\"},"
+                        + "\"layer\":{\"type\":\"string\",\"description\":\"Optional layer filter (--layer); an array of strings passes the flag repeatedly.\"},"
+                        + "\"tag\":{\"type\":\"string\",\"description\":\"Optional tag filter (--tag); an array of strings passes the flag repeatedly.\"},"
+                        + "\"skipTag\":{\"type\":\"string\",\"description\":\"Optional excluded tag filter (--skip-tag); an array of strings passes the flag repeatedly.\"},"
                         + "\"jobs\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Parallel case worker count (--jobs).\"},"
+                        + "\"bail\":{\"type\":\"boolean\",\"description\":\"Stop scheduling queued cases after the first failure or error (--bail, run mode only).\"},"
                         + "\"recordDir\":{\"type\":\"string\",\"description\":\"Empty directory to record passing and failing evidence (--record).\"},"
                         + "\"traceSteps\":{\"type\":\"boolean\",\"description\":\"Capture per-step evidence when recordDir is set (--trace-steps).\"},"
                         + "\"noBundle\":{\"type\":\"boolean\",\"description\":\"Disable failure bundles (--no-bundle).\"},"
                         + "\"bundleDir\":{\"type\":\"string\",\"description\":\"Custom failure bundle output directory (--bundle-dir).\"},"
+                        + "\"summaryMd\":{\"type\":\"string\",\"description\":\"Write a compact secret-redacted Markdown summary to this file (--summary-md, run mode only).\"},"
+                        + "\"reportLink\":{\"type\":\"string\",\"description\":\"Optional report URL or path prefix for #case links in --summary-md (--report-link, run mode only).\"},"
+                        + "\"allowAi\":{\"type\":\"boolean\",\"description\":\"Explicit opt-in to model calls during da run (--allow-ai). Defaults to false: da run stays strictly 0-token unless this is true.\"},"
+                        + "\"model\":{\"type\":\"string\",\"description\":\"Optional built-in model spec forwarded as --model only when allowAi is true.\"},"
+                        + "\"against\":{\"type\":\"string\",\"description\":\"Baseline case file or directory for the Goodhart assertion-strength guard (--against, lint mode only).\"},"
+                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Refused by AI4J tools with human_approval_required: a caller- or model-supplied value cannot prove human approval. After explicit human confirmation run `da --output json lint <paths> --against <baseline> --allow-weaken \\\"<reason>\\\"` directly in a terminal.\"},"
+                        + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory for running da.\"},"
+                        + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
+                        + "}}")
+                .build();
+    }
+
+    public static ExtensionToolSpec lintToolSpec() {
+        return ExtensionToolSpec.builder()
+                .name(TOOL_LINT)
+                .description("Validate do-anything (da) YAML cases with da lint, including workspace/selectors and optional --against assertion-strength guard. --allow-weaken is never forwarded from tools; it must be run directly by a human in a terminal.")
+                .inputSchema("{\"type\":\"object\",\"properties\":{"
+                        + "\"target\":{\"type\":\"string\",\"description\":\"Path to a YAML case file or directory (optional when config or project selects cases).\"},"
+                        + "\"config\":{\"type\":\"string\",\"description\":\"Workspace config file such as da.yaml (--config).\"},"
+                        + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides passed as --var name=value.\"},"
+                        + "\"varsFile\":{\"type\":\"string\",\"description\":\"Optional YAML variables file passed as --vars-file.\"},"
+                        + "\"project\":{\"type\":\"string\",\"description\":\"Optional project filter (--project); an array of strings passes the flag repeatedly.\"},"
+                        + "\"suite\":{\"type\":\"string\",\"description\":\"Optional suite filter (--suite); an array of strings passes the flag repeatedly.\"},"
+                        + "\"layer\":{\"type\":\"string\",\"description\":\"Optional layer filter (--layer); an array of strings passes the flag repeatedly.\"},"
+                        + "\"tag\":{\"type\":\"string\",\"description\":\"Optional tag filter (--tag); an array of strings passes the flag repeatedly.\"},"
+                        + "\"skipTag\":{\"type\":\"string\",\"description\":\"Optional excluded tag filter (--skip-tag); an array of strings passes the flag repeatedly.\"},"
+                        + "\"against\":{\"type\":\"string\",\"description\":\"Baseline case file or directory for the Goodhart assertion-strength guard (--against).\"},"
+                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Refused by AI4J tools with human_approval_required: a caller- or model-supplied value cannot prove human approval. After explicit human confirmation run `da --output json lint <paths> --against <baseline> --allow-weaken \\\"<reason>\\\"` directly in a terminal.\"},"
                         + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory for running da.\"},"
                         + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
                         + "}}")
@@ -118,17 +156,17 @@ public final class DoAnythingExtension implements Ai4jExtension {
     public static ExtensionToolSpec sessionToolSpec() {
         return ExtensionToolSpec.builder()
                 .name(TOOL_SESSION)
-                .description("Drive a persistent do-anything interactive session: start, step, snapshot, 0-token YAML replay with optional ai-heal, act, judge, extract, export to YAML, pause, resume, stop, or list.")
+                .description("Drive a persistent do-anything interactive session: start, step, snapshot, 0-token YAML replay with optional ai-heal, act, judge, extract, export to YAML, pause, resume, stop, or list. Use pause/resume for human takeover (login/2FA/CAPTCHA).")
                 .inputSchema("{\"type\":\"object\",\"properties\":{"
-                        + "\"action\":{\"type\":\"string\",\"description\":\"Session action: start, step, snapshot, replay, act, judge, extract, export, pause, resume, stop, or list.\"},"
+                        + "\"action\":{\"type\":\"string\",\"enum\":[\"start\",\"step\",\"snapshot\",\"replay\",\"act\",\"judge\",\"extract\",\"export\",\"pause\",\"resume\",\"stop\",\"list\"],\"description\":\"Session action: start, step, snapshot, replay, act, judge, extract, export, pause, resume, stop, or list.\"},"
                         + "\"sessionId\":{\"type\":\"string\",\"description\":\"Active session id (required for all actions except start and list).\"},"
                         + "\"step\":{\"type\":\"string\",\"description\":\"YAML or JSON single step payload for action=step.\"},"
                         + "\"casePath\":{\"type\":\"string\",\"description\":\"Path to YAML case skeleton for action=replay.\"},"
-                        + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides for action=replay.\"},"
+                        + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides for action=replay. Sensitive keys (password/token/secret/apiKey) are redacted by the plugin.\"},"
                         + "\"varsFile\":{\"type\":\"string\",\"description\":\"Optional YAML variables file for action=replay.\"},"
                         + "\"fromStep\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"First 1-based step index to replay.\"},"
                         + "\"untilStep\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Last 1-based step index to replay (inclusive).\"},"
-                        + "\"onFailure\":{\"type\":\"string\",\"description\":\"Replay failure policy: stop (default) or ai-heal.\"},"
+                        + "\"onFailure\":{\"type\":\"string\",\"enum\":[\"stop\",\"ai-heal\"],\"description\":\"Replay failure policy: stop (default) or ai-heal (explicit model-backed healing).\"},"
                         + "\"healMaxSteps\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Max AI actions per healed replay step.\"},"
                         + "\"goal\":{\"type\":\"string\",\"description\":\"Goal text for action=act.\"},"
                         + "\"maxSteps\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Max autonomous steps for action=act.\"},"
@@ -155,11 +193,13 @@ public final class DoAnythingExtension implements Ai4jExtension {
                 .name(TOOL_REPORT)
                 .description("Check do-anything installation readiness (doctor), build a self-contained offline HTML report from recorded runs or sessions (build), or compare two recorded runs (compare).")
                 .inputSchema("{\"type\":\"object\",\"properties\":{"
-                        + "\"action\":{\"type\":\"string\",\"description\":\"Action: doctor (default), build, or compare.\"},"
+                        + "\"action\":{\"type\":\"string\",\"enum\":[\"doctor\",\"build\",\"compare\"],\"description\":\"Action: doctor (default), build, or compare.\"},"
                         + "\"recordDir\":{\"type\":\"string\",\"description\":\"Recorded run, failure bundle, or session directory (required for build and compare).\"},"
                         + "\"baselineDir\":{\"type\":\"string\",\"description\":\"Baseline recorded run directory (required for compare).\"},"
                         + "\"outPath\":{\"type\":\"string\",\"description\":\"Output HTML file path for action=build.\"},"
                         + "\"shareable\":{\"type\":\"boolean\",\"description\":\"Strip screenshots from the HTML report (--shareable).\"},"
+                        + "\"summaryMd\":{\"type\":\"string\",\"description\":\"Write a compact secret-redacted Markdown summary alongside the HTML report (--summary-md, build only).\"},"
+                        + "\"reportLink\":{\"type\":\"string\",\"description\":\"Report URL or path prefix for links inside summaryMd (--report-link, build only).\"},"
                         + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory.\"},"
                         + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
                         + "}}")
