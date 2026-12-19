@@ -220,6 +220,9 @@ final class DoAnythingRenderer {
         List<Object> errors = DoAnythingJson.asList(json.get("errors"));
         List<Object> warnings = DoAnythingJson.asList(json.get("warnings"));
         List<Object> cases = DoAnythingJson.asList(json.get("cases"));
+        List<Object> strengthFindings = DoAnythingJson.asList(json.get("strength_findings"));
+        String against = DoAnythingJson.asString(json.get("against"));
+        String acknowledgedReason = DoAnythingJson.asString(json.get("acknowledged_reason"));
 
         StringBuilder sb = new StringBuilder();
         sb.append("[do-anything lint] ").append(ok ? "OK" : "INVALID")
@@ -229,8 +232,25 @@ final class DoAnythingRenderer {
         if (!warnings.isEmpty()) {
             sb.append(" · ").append(warnings.size()).append(" warnings");
         }
+        if (!strengthFindings.isEmpty()) {
+            sb.append(" · ").append(strengthFindings.size()).append(" strength findings");
+        }
         sb.append(" (exit ").append(exitCode).append(")\n");
         sb.append(RULE).append('\n');
+
+        if (against != null && !against.trim().isEmpty()) {
+            sb.append("Against: ").append(against.trim()).append('\n');
+        }
+        for (int i = 0; i < Math.min(strengthFindings.size(), MAX_VISIBLE_ERRORS); i++) {
+            Map<String, Object> f = DoAnythingJson.asMap(strengthFindings.get(i));
+            String kind = orEmpty(DoAnythingJson.asString(f.get("kind")));
+            String msg = firstLine(DoAnythingJson.asString(f.get("message")));
+            boolean acknowledged = Boolean.TRUE.equals(DoAnythingJson.asBoolean(f.get("acknowledged")));
+            sb.append(acknowledged ? "! " : "✗ ").append(kind).append(": ").append(truncate(msg, 160)).append('\n');
+        }
+        if (acknowledgedReason != null && !acknowledgedReason.trim().isEmpty()) {
+            sb.append("Acknowledged: ").append(truncate(acknowledgedReason.trim(), 200)).append('\n');
+        }
 
         int shownErr = Math.min(errors.size(), MAX_VISIBLE_ERRORS);
         for (int i = 0; i < shownErr; i++) {
@@ -258,6 +278,15 @@ final class DoAnythingRenderer {
         compact.put("cases", Integer.valueOf(cases.size()));
         compact.put("errors", Integer.valueOf(errors.size()));
         compact.put("warnings", Integer.valueOf(warnings.size()));
+        if (against != null && !against.trim().isEmpty()) {
+            compact.put("against", against.trim());
+        }
+        if (!strengthFindings.isEmpty()) {
+            compact.put("strengthFindings", strengthFindings);
+        }
+        if (acknowledgedReason != null && !acknowledgedReason.trim().isEmpty()) {
+            compact.put("acknowledged_reason", acknowledgedReason.trim());
+        }
         sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
         return sb.toString();
     }

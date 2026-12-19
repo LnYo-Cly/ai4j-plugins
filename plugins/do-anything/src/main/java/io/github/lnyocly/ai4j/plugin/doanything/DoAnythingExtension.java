@@ -23,6 +23,7 @@ public final class DoAnythingExtension implements Ai4jExtension {
 
     public static final String EXTENSION_ID = "do-anything";
     public static final String TOOL_RUN = "da_run";
+    public static final String TOOL_LINT = "da_lint";
     public static final String TOOL_SESSION = "da_session";
     public static final String TOOL_REPORT = "da_report";
     public static final String COMMAND_NAME = "da";
@@ -53,6 +54,13 @@ public final class DoAnythingExtension implements Ai4jExtension {
             @Override
             public String execute(ExtensionToolCall call) {
                 return DoAnythingClient.executeRun(call == null ? null : call.getArguments());
+            }
+        });
+
+        context.tools().register(lintToolSpec(), new ExtensionToolExecutor() {
+            @Override
+            public String execute(ExtensionToolCall call) {
+                return DoAnythingClient.executeLint(call == null ? null : call.getArguments());
             }
         });
 
@@ -96,19 +104,51 @@ public final class DoAnythingExtension implements Ai4jExtension {
                 .description("Run, lint, or inspect schema of deterministic do-anything (da) YAML cases across HTTP, CLI, SQL, Redis, Browser, Desktop, and Android.")
                 .inputSchema("{\"type\":\"object\",\"properties\":{"
                         + "\"mode\":{\"type\":\"string\",\"description\":\"Execution mode: run (default), lint, or schema.\"},"
-                        + "\"target\":{\"type\":\"string\",\"description\":\"Path to a YAML case file or directory (required for run and lint).\"},"
+                        + "\"target\":{\"type\":\"string\",\"description\":\"Path to a YAML case file or directory (optional when config or project selects cases; required otherwise for run and lint).\"},"
+                        + "\"config\":{\"type\":\"string\",\"description\":\"Workspace config file such as da.yaml (--config).\"},"
                         + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides passed as --var name=value.\"},"
                         + "\"varsFile\":{\"type\":\"string\",\"description\":\"Optional YAML variables file passed as --vars-file.\"},"
-                        + "\"project\":{\"type\":\"string\",\"description\":\"Optional project filter (--project).\"},"
-                        + "\"suite\":{\"type\":\"string\",\"description\":\"Optional suite filter (--suite).\"},"
-                        + "\"layer\":{\"type\":\"string\",\"description\":\"Optional layer filter (--layer).\"},"
-                        + "\"tag\":{\"type\":\"string\",\"description\":\"Optional tag filter (--tag).\"},"
-                        + "\"skipTag\":{\"type\":\"string\",\"description\":\"Optional excluded tag filter (--skip-tag).\"},"
+                        + "\"project\":{\"type\":\"string\",\"description\":\"Optional project filter (--project); an array of strings passes the flag repeatedly.\"},"
+                        + "\"suite\":{\"type\":\"string\",\"description\":\"Optional suite filter (--suite); an array of strings passes the flag repeatedly.\"},"
+                        + "\"layer\":{\"type\":\"string\",\"description\":\"Optional layer filter (--layer); an array of strings passes the flag repeatedly.\"},"
+                        + "\"tag\":{\"type\":\"string\",\"description\":\"Optional tag filter (--tag); an array of strings passes the flag repeatedly.\"},"
+                        + "\"skipTag\":{\"type\":\"string\",\"description\":\"Optional excluded tag filter (--skip-tag); an array of strings passes the flag repeatedly.\"},"
                         + "\"jobs\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Parallel case worker count (--jobs).\"},"
+                        + "\"bail\":{\"type\":\"boolean\",\"description\":\"Stop scheduling queued cases after the first failure or error (--bail, run mode only).\"},"
                         + "\"recordDir\":{\"type\":\"string\",\"description\":\"Empty directory to record passing and failing evidence (--record).\"},"
                         + "\"traceSteps\":{\"type\":\"boolean\",\"description\":\"Capture per-step evidence when recordDir is set (--trace-steps).\"},"
                         + "\"noBundle\":{\"type\":\"boolean\",\"description\":\"Disable failure bundles (--no-bundle).\"},"
                         + "\"bundleDir\":{\"type\":\"string\",\"description\":\"Custom failure bundle output directory (--bundle-dir).\"},"
+                        + "\"summaryMd\":{\"type\":\"string\",\"description\":\"Write a compact secret-redacted Markdown summary to this file (--summary-md, run mode only).\"},"
+                        + "\"reportLink\":{\"type\":\"string\",\"description\":\"Optional report URL or path prefix for #case links in --summary-md (--report-link, run mode only).\"},"
+                        + "\"allowAi\":{\"type\":\"boolean\",\"description\":\"Explicit opt-in to model calls during da run (--allow-ai). Defaults to false: da run stays strictly 0-token unless this is true.\"},"
+                        + "\"model\":{\"type\":\"string\",\"description\":\"Optional built-in model spec forwarded as --model only when allowAi is true.\"},"
+                        + "\"against\":{\"type\":\"string\",\"description\":\"Baseline case file or directory for the Goodhart assertion-strength guard (--against, lint mode only).\"},"
+                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Non-empty reason acknowledging intentional assertion weakening (--allow-weaken, lint mode only). Forwarded only when humanApproved is true.\"},"
+                        + "\"humanApproved\":{\"type\":\"boolean\",\"description\":\"Explicit human approval required before allowWeaken is forwarded (<reason> only with explicit human consent).\"},"
+                        + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory for running da.\"},"
+                        + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
+                        + "}}")
+                .build();
+    }
+
+    public static ExtensionToolSpec lintToolSpec() {
+        return ExtensionToolSpec.builder()
+                .name(TOOL_LINT)
+                .description("Validate do-anything (da) YAML cases with da lint, including workspace/selectors and optional --against assertion-strength guard. --allow-weaken requires explicit humanApproved=true.")
+                .inputSchema("{\"type\":\"object\",\"properties\":{"
+                        + "\"target\":{\"type\":\"string\",\"description\":\"Path to a YAML case file or directory (optional when config or project selects cases).\"},"
+                        + "\"config\":{\"type\":\"string\",\"description\":\"Workspace config file such as da.yaml (--config).\"},"
+                        + "\"vars\":{\"type\":\"object\",\"description\":\"Optional key-value variable overrides passed as --var name=value.\"},"
+                        + "\"varsFile\":{\"type\":\"string\",\"description\":\"Optional YAML variables file passed as --vars-file.\"},"
+                        + "\"project\":{\"type\":\"string\",\"description\":\"Optional project filter (--project); an array of strings passes the flag repeatedly.\"},"
+                        + "\"suite\":{\"type\":\"string\",\"description\":\"Optional suite filter (--suite); an array of strings passes the flag repeatedly.\"},"
+                        + "\"layer\":{\"type\":\"string\",\"description\":\"Optional layer filter (--layer); an array of strings passes the flag repeatedly.\"},"
+                        + "\"tag\":{\"type\":\"string\",\"description\":\"Optional tag filter (--tag); an array of strings passes the flag repeatedly.\"},"
+                        + "\"skipTag\":{\"type\":\"string\",\"description\":\"Optional excluded tag filter (--skip-tag); an array of strings passes the flag repeatedly.\"},"
+                        + "\"against\":{\"type\":\"string\",\"description\":\"Baseline case file or directory for the Goodhart assertion-strength guard (--against).\"},"
+                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Non-empty reason acknowledging intentional assertion weakening (--allow-weaken). Forwarded only when humanApproved is true.\"},"
+                        + "\"humanApproved\":{\"type\":\"boolean\",\"description\":\"Explicit human approval required before allowWeaken is forwarded (<reason> only with explicit human consent).\"},"
                         + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory for running da.\"},"
                         + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
                         + "}}")

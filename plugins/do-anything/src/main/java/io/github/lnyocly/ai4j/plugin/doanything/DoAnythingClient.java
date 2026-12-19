@@ -100,9 +100,34 @@ final class DoAnythingClient {
         }
 
         String target = DoAnythingJson.asNonBlankString(args, "target");
-        if (!"schema".equals(mode) && target == null) {
+        String config = DoAnythingJson.asNonBlankString(args, "config");
+        boolean hasProject = hasRepeatedValue(args.get("project"));
+        if (!"schema".equals(mode) && target == null && config == null && !hasProject) {
             return DoAnythingRenderer.renderError(
-                    "do-anything", "missing_target", "Provide `target` (a YAML case file or directory) for mode '" + mode + "'.");
+                    "do-anything", "missing_target", "Provide `target` (a YAML case file or directory), `config`, or `project` for mode '" + mode + "'.");
+        }
+
+        String allowWeaken = DoAnythingJson.asNonBlankString(args, "allowWeaken");
+        boolean humanApproved = Boolean.TRUE.equals(DoAnythingJson.asBoolean(args.get("humanApproved")));
+        if (allowWeaken != null) {
+            if (!"lint".equals(mode)) {
+                return DoAnythingRenderer.renderError(
+                        "do-anything", "invalid_option", "`allowWeaken` is only supported for da lint (`mode: lint` or da_lint).");
+            }
+            if (!humanApproved) {
+                return DoAnythingRenderer.renderError(
+                        "do-anything", "human_approval_required", "`allowWeaken` is forwarded only when `humanApproved` is true (explicit human approval required).");
+            }
+        }
+        String against = DoAnythingJson.asNonBlankString(args, "against");
+        if (against != null && !"lint".equals(mode)) {
+            return DoAnythingRenderer.renderError(
+                    "do-anything", "invalid_option", "`against` is only supported for da lint (`mode: lint` or da_lint).");
+        }
+        boolean allowAi = Boolean.TRUE.equals(DoAnythingJson.asBoolean(args.get("allowAi")));
+        if (allowAi && !"run".equals(mode)) {
+            return DoAnythingRenderer.renderError(
+                    "do-anything", "invalid_option", "`allowAi` is only supported for da run (`mode: run` or da_run).");
         }
 
         String bin = resolveBinary();
@@ -113,14 +138,24 @@ final class DoAnythingClient {
         cmd.add(mode);
 
         if (!"schema".equals(mode)) {
-            cmd.add(target);
+            if (target != null) {
+                cmd.add(target);
+            }
+            appendOptionalFlag(cmd, "--config", config);
             appendVarsFlags(cmd, args.get("vars"));
             appendOptionalFlag(cmd, "--vars-file", DoAnythingJson.asNonBlankString(args, "varsFile"));
-            appendOptionalFlag(cmd, "--project", DoAnythingJson.asNonBlankString(args, "project"));
-            appendOptionalFlag(cmd, "--suite", DoAnythingJson.asNonBlankString(args, "suite"));
-            appendOptionalFlag(cmd, "--layer", DoAnythingJson.asNonBlankString(args, "layer"));
+            appendRepeatedStringFlag(cmd, "--project", args.get("project"));
+            appendRepeatedStringFlag(cmd, "--suite", args.get("suite"));
+            appendRepeatedStringFlag(cmd, "--layer", args.get("layer"));
             appendRepeatedStringFlag(cmd, "--tag", args.get("tag"));
             appendRepeatedStringFlag(cmd, "--skip-tag", args.get("skipTag"));
+            if ("lint".equals(mode)) {
+                appendOptionalFlag(cmd, "--against", against);
+                if (allowWeaken != null) {
+                    cmd.add("--allow-weaken");
+                    cmd.add(allowWeaken);
+                }
+            }
         }
 
         String recordDir = null;
@@ -129,6 +164,9 @@ final class DoAnythingClient {
             if (jobs != null && jobs.intValue() >= 1) {
                 cmd.add("--jobs");
                 cmd.add(String.valueOf(jobs.intValue()));
+            }
+            if (Boolean.TRUE.equals(DoAnythingJson.asBoolean(args.get("bail")))) {
+                cmd.add("--bail");
             }
             recordDir = DoAnythingJson.asNonBlankString(args, "recordDir");
             if (recordDir != null) {
@@ -142,6 +180,12 @@ final class DoAnythingClient {
                 cmd.add("--no-bundle");
             }
             appendOptionalFlag(cmd, "--bundle-dir", DoAnythingJson.asNonBlankString(args, "bundleDir"));
+            appendOptionalFlag(cmd, "--summary-md", DoAnythingJson.asNonBlankString(args, "summaryMd"));
+            appendOptionalFlag(cmd, "--report-link", DoAnythingJson.asNonBlankString(args, "reportLink"));
+            if (allowAi) {
+                cmd.add("--allow-ai");
+                appendOptionalFlag(cmd, "--model", DoAnythingJson.asNonBlankString(args, "model"));
+            }
         }
 
         File workDir = resolveWorkDir(DoAnythingJson.asNonBlankString(args, "workDir"));
@@ -157,6 +201,17 @@ final class DoAnythingClient {
             return DoAnythingRenderer.renderError("do-anything " + mode, "io_error", res.ioError);
         }
         return DoAnythingRenderer.renderRun(mode, res.exitCode, res.stdout, res.stderr, recordDir);
+    }
+
+    static String executeLint(String argumentsJson) {
+        Map<String, Object> args = DoAnythingJson.parseObjectOrEmpty(argumentsJson);
+        if (!args.containsKey("mode")) {
+            args.put("mode", "lint");
+        } else if (!"lint".equalsIgnoreCase(String.valueOf(args.get("mode")))) {
+            return DoAnythingRenderer.renderError(
+                    "do-anything", "invalid_mode", "da_lint only supports mode 'lint'.");
+        }
+        return executeRun(DoAnythingJson.stringify(args));
     }
 
     static String executeSession(String argumentsJson) {
@@ -644,6 +699,21 @@ final class DoAnythingClient {
                 }
             }
         }
+    }
+
+    private static boolean hasRepeatedValue(Object raw) {
+        if (raw instanceof String) {
+            return !((String) raw).trim().isEmpty();
+        }
+        if (raw instanceof List) {
+            for (Object item : (List<?>) raw) {
+                String value = DoAnythingJson.asString(item);
+                if (value != null && !value.trim().isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void appendOptionalFlag(List<String> cmd, String flag, String value) {

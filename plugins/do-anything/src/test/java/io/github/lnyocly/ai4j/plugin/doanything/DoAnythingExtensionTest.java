@@ -152,6 +152,160 @@ public class DoAnythingExtensionTest {
     }
 
     @Test
+    public void runAndLintToolsForwardSelectorsConfigBailAndSummaryFlags() throws Exception {
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                if (command.contains("lint")) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"files\":1,\"cases\":[{\"name\":\"demo\"}],\"errors\":[]}", "");
+                }
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"summary\":{\"cases\":1,\"cases_passed\":1,\"cases_failed\":0,\"cases_errored\":0,\"steps\":1,\"steps_passed\":1,\"duration_ms\":9},\"cases\":[]}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run")
+                    .exposeTool("plugin__do-anything__da_lint");
+            ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+            ExtensionToolExecutor lintExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_lint");
+
+            String runOut = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"config\":\"da.yaml\",\"project\":[\"shop\",\"billing\"],\"suite\":\"smoke\","
+                            + "\"layer\":[\"api\",\"contract\"],\"tag\":\"fast\",\"skipTag\":[\"slow\",\"flaky\"],"
+                            + "\"jobs\":3,\"bail\":true,\"summaryMd\":\"out/summary.md\",\"reportLink\":\"out/report.html\"}"));
+            Assert.assertTrue(runOut, runOut.contains("[do-anything] PASS"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "run", "--config", "da.yaml",
+                    "--project", "shop", "--project", "billing", "--suite", "smoke",
+                    "--layer", "api", "--layer", "contract", "--tag", "fast",
+                    "--skip-tag", "slow", "--skip-tag", "flaky", "--jobs", "3", "--bail",
+                    "--summary-md", "out/summary.md", "--report-link", "out/report.html"), recorded.get(0));
+            Assert.assertFalse("allowAi must remain off by default", recorded.get(0).contains("--allow-ai"));
+
+            String lintOut = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"cases\",\"config\":\"da.yaml\",\"project\":\"shop\",\"layer\":[\"api\",\"contract\"],"
+                            + "\"tag\":[\"fast\",\"smoke\"],\"skipTag\":\"slow\"}"));
+            Assert.assertTrue(lintOut, lintOut.contains("[do-anything lint] OK"));
+            Assert.assertTrue(lintOut, lintOut.contains("\"mode\":\"lint\""));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "cases", "--config", "da.yaml",
+                    "--project", "shop", "--layer", "api", "--layer", "contract",
+                    "--tag", "fast", "--tag", "smoke", "--skip-tag", "slow"), recorded.get(1));
+
+            String configOnly = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"config\":\"da.yaml\",\"project\":\"shop\"}"));
+            Assert.assertTrue(configOnly, configOnly.contains("[do-anything lint] OK"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "--config", "da.yaml", "--project", "shop"), recorded.get(2));
+
+            String missing = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint", "{}"));
+            Assert.assertTrue(missing, missing.contains("\"error\":\"missing_target\""));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void lintToolsGuardAgainstAndAllowWeakenWithExplicitHumanApproval() throws Exception {
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                boolean acknowledged = command.contains("--allow-weaken");
+                if (acknowledged) {
+                    return DoAnythingClient.ExecResult.ok(0,
+                            "{\"ok\":true,\"files\":1,\"cases\":[{\"name\":\"probe_case\"}],\"errors\":[],"
+                                    + "\"against\":\"base.yaml\",\"strength_findings\":[{\"kind\":\"matcher_weakened\",\"acknowledged\":true,\"acknowledged_reason\":\"intentional contract update\"}],"
+                                    + "\"acknowledged_reason\":\"intentional contract update\"}", "");
+                }
+                return DoAnythingClient.ExecResult.ok(3,
+                        "{\"ok\":false,\"files\":1,\"cases\":[{\"name\":\"probe_case\"}],\"errors\":[],"
+                                + "\"against\":\"base.yaml\",\"strength_findings\":[{\"kind\":\"matcher_weakened\",\"message\":\"weakened equals -> contains\",\"acknowledged\":false}]}", "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_lint")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor lintExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_lint");
+            ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+
+            String unapproved = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\"}"));
+            Assert.assertTrue(unapproved, unapproved.contains("\"error\":\"human_approval_required\""));
+            Assert.assertTrue("Unapproved allowWeaken must never spawn da", recorded.isEmpty());
+
+            String unapprovedFalse = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\",\"humanApproved\":false}"));
+            Assert.assertTrue(unapprovedFalse, unapprovedFalse.contains("\"error\":\"human_approval_required\""));
+            Assert.assertTrue(recorded.isEmpty());
+
+            String unapprovedRun = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"mode\":\"lint\",\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\"}"));
+            Assert.assertTrue(unapprovedRun, unapprovedRun.contains("\"error\":\"human_approval_required\""));
+            Assert.assertTrue(recorded.isEmpty());
+
+            String againstOnly = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\"}"));
+            Assert.assertTrue(againstOnly, againstOnly.contains("[do-anything lint] INVALID"));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "weak.yaml", "--against", "base.yaml"), recorded.get(0));
+
+            String approved = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\",\"humanApproved\":true}"));
+            Assert.assertTrue(approved, approved.contains("[do-anything lint] OK"));
+            Assert.assertTrue(approved, approved.contains("\"acknowledged_reason\":\"intentional contract update\""));
+            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "weak.yaml", "--against", "base.yaml",
+                    "--allow-weaken", "intentional contract update"), recorded.get(1));
+
+            String againstOnRun = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\"}"));
+            Assert.assertTrue(againstOnRun, againstOnRun.contains("\"error\":\"invalid_option\""));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void runAllowAiIsExplicitOptInOnly() throws Exception {
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"summary\":{\"cases\":1,\"cases_passed\":1,\"cases_failed\":0,\"cases_errored\":0,\"steps\":1,\"steps_passed\":1,\"duration_ms\":4},\"cases\":[]}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension())
+                    .enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+
+            runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run", "{\"target\":\"cases/a.yaml\"}"));
+            Assert.assertFalse("Default run must not pass --allow-ai", recorded.get(0).contains("--allow-ai"));
+            runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"target\":\"cases/a.yaml\",\"allowAi\":false,\"model\":\"openai::gpt-4o-mini\"}"));
+            Assert.assertFalse("allowAi=false must not pass --allow-ai or --model", recorded.get(1).contains("--allow-ai"));
+            Assert.assertFalse(recorded.get(1).contains("--model"));
+            runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"target\":\"cases/a.yaml\",\"allowAi\":true,\"model\":\"openai::gpt-4o-mini\"}"));
+            Assert.assertTrue(recorded.get(2).contains("--allow-ai"));
+            Assert.assertTrue(recorded.get(2).contains("--model"));
+            Assert.assertEquals("openai::gpt-4o-mini", recorded.get(2).get(recorded.get(2).indexOf("--model") + 1));
+            Assert.assertFalse("allowAi=true must not turn on --allow-weaken", recorded.get(2).contains("--allow-weaken"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
     public void sessionToolBuildsCorrectArgvForStepReplayAndExport() throws Exception {
         final List<List<String>> recorded = new ArrayList<List<String>>();
         DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
