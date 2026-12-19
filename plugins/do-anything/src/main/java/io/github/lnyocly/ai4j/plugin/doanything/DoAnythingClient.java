@@ -113,16 +113,16 @@ final class DoAnythingClient {
         }
 
         String allowWeaken = DoAnythingJson.asNonBlankString(args, "allowWeaken");
-        boolean humanApproved = Boolean.TRUE.equals(DoAnythingJson.asBoolean(args.get("humanApproved")));
         if (allowWeaken != null) {
             if (!"lint".equals(mode)) {
                 return DoAnythingRenderer.renderError(
                         "do-anything", "invalid_option", "`allowWeaken` is only supported for da lint (`mode: lint` or da_lint).");
             }
-            if (!humanApproved) {
-                return DoAnythingRenderer.renderError(
-                        "do-anything", "human_approval_required", "`allowWeaken` is forwarded only when `humanApproved` is true (explicit human approval required).");
-            }
+            return DoAnythingRenderer.renderError(
+                    "do-anything lint",
+                    "human_approval_required",
+                    "`allowWeaken` is refused in AI4J tools: a model- or caller-supplied approval flag cannot prove human approval. "
+                            + "After explicit human confirmation, run `da --output json lint <paths> --against <baseline> --allow-weaken \"<reason>\"` directly in a terminal.");
         }
         String against = DoAnythingJson.asNonBlankString(args, "against");
         if (against != null && !"lint".equals(mode)) {
@@ -156,10 +156,6 @@ final class DoAnythingClient {
             appendRepeatedStringFlag(cmd, "--skip-tag", args.get("skipTag"));
             if ("lint".equals(mode)) {
                 appendOptionalFlag(cmd, "--against", against);
-                if (allowWeaken != null) {
-                    cmd.add("--allow-weaken");
-                    cmd.add(allowWeaken);
-                }
             }
         }
 
@@ -576,8 +572,6 @@ final class DoAnythingClient {
                     payload.put("against", tokens.get(++i));
                 } else if ("--allow-weaken".equals(tok) && i + 1 < tokens.size()) {
                     payload.put("allowWeaken", tokens.get(++i));
-                } else if ("--human-approved".equals(tok)) {
-                    payload.put("humanApproved", Boolean.TRUE);
                 } else if ("--no-bundle".equals(tok)) {
                     payload.put("noBundle", Boolean.TRUE);
                 } else if ("--trace-steps".equals(tok)) {
@@ -848,7 +842,10 @@ final class DoAnythingClient {
     /**
      * Redacts credential-like argument values and resolved {@code ${env:NAME}}
      * values from plugin output as a defense-in-depth layer over {@code da}'s
-     * own secret redaction.
+     * own secret redaction. The structured {@code JSON:} trailer is redacted
+     * by walking its JSON string literals so object keys, booleans, numbers
+     * and null literals are never rewritten; only the human-readable prefix
+     * uses plain substring masking.
      */
     static String redactOutput(String output, Map<String, Object> args) {
         if (output == null || output.isEmpty()) {
@@ -856,9 +853,14 @@ final class DoAnythingClient {
         }
         Set<String> secrets = new LinkedHashSet<String>();
         collectSecrets(args, secrets);
-        if (secrets.isEmpty()) {
+        List<String> ordered = orderedSecrets(secrets);
+        if (ordered.isEmpty()) {
             return output;
         }
+        return redactRendered(output, ordered);
+    }
+
+    private static List<String> orderedSecrets(Set<String> secrets) {
         List<String> ordered = new ArrayList<String>(secrets);
         Collections.sort(ordered, new java.util.Comparator<String>() {
             @Override
@@ -866,20 +868,160 @@ final class DoAnythingClient {
                 return Integer.compare(b.length(), a.length());
             }
         });
-        String redacted = output;
-        for (String secret : ordered) {
+        return ordered;
+    }
+
+    private static String redactRendered(String output, List<String> secrets) {
+        String marker = "JSON: ";
+        int jsonStart;
+        int prefixEnd;
+        if (output.startsWith(marker)) {
+            jsonStart = marker.length();
+            prefixEnd = 0;
+        } else {
+            int idx = output.lastIndexOf("\n" + marker);
+            if (idx < 0) {
+                return replaceAll(output, secrets);
+            }
+            jsonStart = idx + 1 + marker.length();
+            prefixEnd = idx + 1;
+        }
+        String prefix = output.substring(0, prefixEnd);
+        String trailer = output.substring(jsonStart);
+        return replaceAll(prefix, secrets) + marker + redactJsonStringValues(trailer, secrets);
+    }
+
+    private static String replaceAll(String text, List<String> secrets) {
+        String redacted = text;
+        for (String secret : secrets) {
             redacted = redacted.replace(secret, "***");
         }
         return redacted;
     }
 
+    /**
+     * Masks secret substrings inside JSON string values while preserving raw
+     * keys, formatting, numbers, booleans and null literals. Works on partial
+     * or truncated JSON as well.
+     */
+    private static String redactJsonStringValues(String text, List<String> secrets) {
+        StringBuilder out = new StringBuilder(text.length());
+        int n = text.length();
+        int i = 0;
+        while (i < n) {
+            char c = text.charAt(i);
+            if (c != '"') {
+                out.append(c);
+                i++;
+                continue;
+            }
+            int start = i;
+            i++;
+            StringBuilder decoded = new StringBuilder();
+            boolean closed = false;
+            while (i < n) {
+                char d = text.charAt(i);
+                if (d == '\\') {
+                    if (i + 1 >= n) {
+                        i++;
+                        break;
+                    }
+                    char e = text.charAt(i + 1);
+                    switch (e) {
+                        case '"':
+                            decoded.append('"');
+                            i += 2;
+                            break;
+                        case '\\':
+                            decoded.append('\\');
+                            i += 2;
+                            break;
+                        case '/':
+                            decoded.append('/');
+                            i += 2;
+                            break;
+                        case 'b':
+                            decoded.append('\b');
+                            i += 2;
+                            break;
+                        case 'f':
+                            decoded.append('\f');
+                            i += 2;
+                            break;
+                        case 'n':
+                            decoded.append('\n');
+                            i += 2;
+                            break;
+                        case 'r':
+                            decoded.append('\r');
+                            i += 2;
+                            break;
+                        case 't':
+                            decoded.append('\t');
+                            i += 2;
+                            break;
+                        case 'u':
+                            if (i + 6 <= n) {
+                                try {
+                                    decoded.append((char) Integer.parseInt(text.substring(i + 2, i + 6), 16));
+                                    i += 6;
+                                } catch (NumberFormatException ex) {
+                                    decoded.append('u');
+                                    i += 2;
+                                }
+                            } else {
+                                i += 2;
+                            }
+                            break;
+                        default:
+                            decoded.append(e);
+                            i += 2;
+                            break;
+                    }
+                } else if (d == '"') {
+                    closed = true;
+                    i++;
+                    break;
+                } else {
+                    decoded.append(d);
+                    i++;
+                }
+            }
+            String raw = text.substring(start, i);
+            int k = i;
+            while (k < n && Character.isWhitespace(text.charAt(k))) {
+                k++;
+            }
+            boolean isKey = k < n && text.charAt(k) == ':';
+            if (isKey) {
+                out.append(raw);
+                continue;
+            }
+            String original = decoded.toString();
+            String redacted = replaceAll(original, secrets);
+            if (redacted.equals(original) && closed) {
+                out.append(raw);
+            } else {
+                out.append('"').append(DoAnythingJson.escape(redacted));
+                if (closed) {
+                    out.append('"');
+                }
+            }
+        }
+        return out.toString();
+    }
+
     private static void collectSecrets(Object value, Set<String> secrets) {
         if (value instanceof Map) {
-            for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+            Map<?, ?> map = (Map<?, ?>) value;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
                 String key = entry.getKey() == null ? "" : String.valueOf(entry.getKey()).toLowerCase(Locale.ROOT);
                 Object item = entry.getValue();
                 if (isSensitiveKey(key)) {
                     collectStrings(item, secrets);
+                }
+                if ("vars".equals(key) && item instanceof List) {
+                    collectVarPairStrings((List<?>) item, secrets);
                 }
                 collectSecrets(item, secrets);
             }
@@ -889,6 +1031,23 @@ final class DoAnythingClient {
             }
         } else if (value instanceof String) {
             collectEnvReferences((String) value, secrets);
+        }
+    }
+
+    private static void collectVarPairStrings(List<?> vars, Set<String> secrets) {
+        for (Object item : vars) {
+            String pair = DoAnythingJson.asString(item);
+            if (pair == null) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String key = pair.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+            if (isSensitiveKey(key)) {
+                addSecret(pair.substring(eq + 1), secrets);
+            }
         }
     }
 
@@ -903,6 +1062,8 @@ final class DoAnythingClient {
             for (Object item : (List<?>) value) {
                 collectStrings(item, secrets);
             }
+        } else if (value instanceof Number || value instanceof Boolean) {
+            addSecret(String.valueOf(value), secrets);
         }
     }
 

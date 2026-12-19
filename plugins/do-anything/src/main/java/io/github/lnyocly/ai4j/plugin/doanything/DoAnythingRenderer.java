@@ -188,7 +188,7 @@ final class DoAnythingRenderer {
         List<Object> assertionRows = new ArrayList<Object>();
         List<Object> cases = DoAnythingJson.asList(json.get("cases"));
         int shownCases = Math.min(cases.size(), MAX_VISIBLE_CASES);
-        for (int i = 0; i < shownCases; i++) {
+        for (int i = 0; i < cases.size(); i++) {
             Map<String, Object> c = DoAnythingJson.asMap(cases.get(i));
             String status = orEmpty(DoAnythingJson.asString(c.get("status"))).toUpperCase(Locale.ROOT);
             String icon = "PASSED".equals(status) ? "✓" : ("FAILED".equals(status) ? "✗" : "!");
@@ -198,6 +198,14 @@ final class DoAnythingRenderer {
             long ms = longOrZero(c.get("duration_ms"));
             List<Object> caseSteps = DoAnythingJson.asList(c.get("steps"));
 
+            collectAssertionRows(assertionRows, name, caseSteps);
+            String bundle = DoAnythingJson.asString(c.get("bundle"));
+            if (bundle != null && !bundle.trim().isEmpty()) {
+                bundles.add(bundle.trim());
+            }
+            if (i >= shownCases) {
+                continue;
+            }
             sb.append(icon).append(' ').append(label).append(' ')
                     .append(file).append(" [").append(truncate(name, 48)).append("] ")
                     .append(ms).append(" ms (").append(caseSteps.size()).append(" steps)\n");
@@ -205,10 +213,7 @@ final class DoAnythingRenderer {
             if (!"PASSED".equals(status)) {
                 appendCaseFailureDetail(sb, c, caseSteps);
             }
-            collectAssertionRows(assertionRows, name, caseSteps);
-            String bundle = DoAnythingJson.asString(c.get("bundle"));
             if (bundle != null && !bundle.trim().isEmpty()) {
-                bundles.add(bundle.trim());
                 sb.append("  └─ bundle: ").append(bundle.trim()).append('\n');
             }
         }
@@ -253,9 +258,9 @@ final class DoAnythingRenderer {
         List<Object> hints = new ArrayList<Object>();
         if (recordDirFile != null) {
             hints.add(hint("open_file", recordDirPath, "Record directory"));
-            for (String bundle : bundles) {
-                hints.add(hint("open_file", bundle, "Failure bundle"));
-            }
+        }
+        for (String bundle : bundles) {
+            hints.add(hint("open_file", bundle, "Failure bundle"));
         }
         if (!hints.isEmpty()) {
             compact.put("hints", hints);
@@ -450,10 +455,11 @@ final class DoAnythingRenderer {
         if (sessionId != null) {
             compact.put("sessionId", sessionId);
         }
-        if (!"list".equals(action) && !"start".equals(action) && sessionId != null && !sessionId.isEmpty()) {
-            compact.put("active", Boolean.valueOf(ok && ("start".equals(action) || "pause".equals(action)
-                    || "resume".equals(action) || "replay".equals(action) || "step".equals(action)
-                    || "act".equals(action) || "judge".equals(action) || "extract".equals(action) || "snapshot".equals(action))));
+        if (!"list".equals(action) && sessionId != null && !sessionId.isEmpty()) {
+            boolean liveAction = "start".equals(action) || "pause".equals(action) || "resume".equals(action)
+                    || "replay".equals(action) || "step".equals(action) || "act".equals(action)
+                    || "judge".equals(action) || "extract".equals(action) || "snapshot".equals(action);
+            compact.put("active", Boolean.valueOf(ok && liveAction));
         }
         if (json.containsKey("paused_for_human")) {
             compact.put("pausedForHuman", Boolean.valueOf(pausedForHuman));
@@ -545,9 +551,12 @@ final class DoAnythingRenderer {
             sb.append("✓ Session started and ready for steps or replay.\n");
         } else if ("pause".equals(action)) {
             String pausedReason = DoAnythingJson.asString(json.get("paused_reason"));
-            sb.append(pausedReason != null && !pausedReason.trim().isEmpty()
-                    ? "✓ Session paused for human takeover: " + truncate(pausedReason.trim(), 160) + "\n"
-                    : "✓ Session paused for human takeover.\n");
+            if (pausedReason != null && !pausedReason.trim().isEmpty()) {
+                compact.put("pausedReason", pausedReason.trim());
+                sb.append("✓ Session paused for human takeover: ").append(truncate(pausedReason.trim(), 160)).append('\n');
+            } else {
+                sb.append("✓ Session paused for human takeover.\n");
+            }
         } else if ("resume".equals(action)) {
             sb.append("✓ Session resumed.\n");
         } else if ("stop".equals(action)) {
@@ -577,7 +586,8 @@ final class DoAnythingRenderer {
             live.put("sessionId", sessionId);
             liveHints.add(live);
             compact.put("hints", liveHints);
-        }        sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
+        }
+        sb.append("JSON: ").append(DoAnythingJson.stringify(compact));
         return sb.toString();
     }
 

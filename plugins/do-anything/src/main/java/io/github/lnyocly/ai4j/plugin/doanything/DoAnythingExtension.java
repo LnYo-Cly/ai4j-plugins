@@ -124,8 +124,7 @@ public final class DoAnythingExtension implements Ai4jExtension {
                         + "\"allowAi\":{\"type\":\"boolean\",\"description\":\"Explicit opt-in to model calls during da run (--allow-ai). Defaults to false: da run stays strictly 0-token unless this is true.\"},"
                         + "\"model\":{\"type\":\"string\",\"description\":\"Optional built-in model spec forwarded as --model only when allowAi is true.\"},"
                         + "\"against\":{\"type\":\"string\",\"description\":\"Baseline case file or directory for the Goodhart assertion-strength guard (--against, lint mode only).\"},"
-                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Non-empty reason acknowledging intentional assertion weakening (--allow-weaken, lint mode only). Forwarded only when humanApproved is true.\"},"
-                        + "\"humanApproved\":{\"type\":\"boolean\",\"description\":\"Explicit human approval required before allowWeaken is forwarded (<reason> only with explicit human consent).\"},"
+                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Refused by AI4J tools with human_approval_required: a caller- or model-supplied value cannot prove human approval. After explicit human confirmation run `da --output json lint <paths> --against <baseline> --allow-weaken \\\"<reason>\\\"` directly in a terminal.\"},"
                         + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory for running da.\"},"
                         + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
                         + "}}")
@@ -135,7 +134,7 @@ public final class DoAnythingExtension implements Ai4jExtension {
     public static ExtensionToolSpec lintToolSpec() {
         return ExtensionToolSpec.builder()
                 .name(TOOL_LINT)
-                .description("Validate do-anything (da) YAML cases with da lint, including workspace/selectors and optional --against assertion-strength guard. --allow-weaken requires explicit humanApproved=true.")
+                .description("Validate do-anything (da) YAML cases with da lint, including workspace/selectors and optional --against assertion-strength guard. --allow-weaken is never forwarded from tools; it must be run directly by a human in a terminal.")
                 .inputSchema("{\"type\":\"object\",\"properties\":{"
                         + "\"target\":{\"type\":\"string\",\"description\":\"Path to a YAML case file or directory (optional when config or project selects cases).\"},"
                         + "\"config\":{\"type\":\"string\",\"description\":\"Workspace config file such as da.yaml (--config).\"},"
@@ -147,8 +146,7 @@ public final class DoAnythingExtension implements Ai4jExtension {
                         + "\"tag\":{\"type\":\"string\",\"description\":\"Optional tag filter (--tag); an array of strings passes the flag repeatedly.\"},"
                         + "\"skipTag\":{\"type\":\"string\",\"description\":\"Optional excluded tag filter (--skip-tag); an array of strings passes the flag repeatedly.\"},"
                         + "\"against\":{\"type\":\"string\",\"description\":\"Baseline case file or directory for the Goodhart assertion-strength guard (--against).\"},"
-                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Non-empty reason acknowledging intentional assertion weakening (--allow-weaken). Forwarded only when humanApproved is true.\"},"
-                        + "\"humanApproved\":{\"type\":\"boolean\",\"description\":\"Explicit human approval required before allowWeaken is forwarded (<reason> only with explicit human consent).\"},"
+                        + "\"allowWeaken\":{\"type\":\"string\",\"description\":\"Refused by AI4J tools with human_approval_required: a caller- or model-supplied value cannot prove human approval. After explicit human confirmation run `da --output json lint <paths> --against <baseline> --allow-weaken \\\"<reason>\\\"` directly in a terminal.\"},"
                         + "\"workDir\":{\"type\":\"string\",\"description\":\"Optional working directory for running da.\"},"
                         + "\"timeoutSec\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":600,\"description\":\"Process timeout in seconds (default 120).\"}"
                         + "}}")

@@ -185,6 +185,13 @@ public class DoAnythingExtensionTest {
                     "--layer", "api", "--layer", "contract", "--tag", "fast",
                     "--skip-tag", "slow", "--skip-tag", "flaky", "--jobs", "3", "--bail",
                     "--summary-md", "out/summary.md", "--report-link", "out/report.html"), recorded.get(0));
+            // Negative control for N4: the pre-change client passed a List through asString() and da rejected
+            // "[api, contract]" / "api,contract" with exit 2 (verified against da 0.3.14 and 0.3.15). The
+            // repeated flags above must never be collapsed into a single comma or list-repr argument.
+            for (String arg : recorded.get(0)) {
+                Assert.assertFalse("Selector argument must not be a list repr: " + arg, arg.startsWith("["));
+                Assert.assertFalse("Selector argument must not be comma-joined: " + arg, arg.contains(","));
+            }
             Assert.assertFalse("allowAi must remain off by default", recorded.get(0).contains("--allow-ai"));
 
             String lintOut = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
@@ -209,19 +216,12 @@ public class DoAnythingExtensionTest {
     }
 
     @Test
-    public void lintToolsGuardAgainstAndAllowWeakenWithExplicitHumanApproval() throws Exception {
+    public void lintToolsRefuseAllowWeakenEvenWhenCallerClaimsHumanApproval() throws Exception {
         final List<List<String>> recorded = new ArrayList<List<String>>();
         DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
             @Override
             public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
                 recorded.add(new ArrayList<String>(command));
-                boolean acknowledged = command.contains("--allow-weaken");
-                if (acknowledged) {
-                    return DoAnythingClient.ExecResult.ok(0,
-                            "{\"ok\":true,\"files\":1,\"cases\":[{\"name\":\"probe_case\"}],\"errors\":[],"
-                                    + "\"against\":\"base.yaml\",\"strength_findings\":[{\"kind\":\"matcher_weakened\",\"acknowledged\":true,\"acknowledged_reason\":\"intentional contract update\"}],"
-                                    + "\"acknowledged_reason\":\"intentional contract update\"}", "");
-                }
                 return DoAnythingClient.ExecResult.ok(3,
                         "{\"ok\":false,\"files\":1,\"cases\":[{\"name\":\"probe_case\"}],\"errors\":[],"
                                 + "\"against\":\"base.yaml\",\"strength_findings\":[{\"kind\":\"matcher_weakened\",\"message\":\"weakened equals -> contains\",\"acknowledged\":false}]}", "");
@@ -235,10 +235,17 @@ public class DoAnythingExtensionTest {
             ExtensionToolExecutor lintExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_lint");
             ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
 
+            // F6: any caller-supplied approval boolean is model-controlled input, never a real human-approval signal.
+            String callerFlag = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
+                    "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\",\"humanApproved\":true}"));
+            Assert.assertTrue(callerFlag, callerFlag.contains("\"error\":\"human_approval_required\""));
+            Assert.assertTrue(callerFlag, callerFlag.contains("directly in a terminal"));
+            Assert.assertTrue("Refused allowWeaken must never spawn da", recorded.isEmpty());
+
             String unapproved = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
                     "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\"}"));
             Assert.assertTrue(unapproved, unapproved.contains("\"error\":\"human_approval_required\""));
-            Assert.assertTrue("Unapproved allowWeaken must never spawn da", recorded.isEmpty());
+            Assert.assertTrue("Refused allowWeaken must never spawn da", recorded.isEmpty());
 
             String unapprovedFalse = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
                     "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\",\"humanApproved\":false}"));
@@ -246,7 +253,7 @@ public class DoAnythingExtensionTest {
             Assert.assertTrue(recorded.isEmpty());
 
             String unapprovedRun = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
-                    "{\"mode\":\"lint\",\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\"}"));
+                    "{\"mode\":\"lint\",\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\",\"humanApproved\":true}"));
             Assert.assertTrue(unapprovedRun, unapprovedRun.contains("\"error\":\"human_approval_required\""));
             Assert.assertTrue(recorded.isEmpty());
 
@@ -254,13 +261,6 @@ public class DoAnythingExtensionTest {
                     "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\"}"));
             Assert.assertTrue(againstOnly, againstOnly.contains("[do-anything lint] INVALID"));
             Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "weak.yaml", "--against", "base.yaml"), recorded.get(0));
-
-            String approved = lintExec.execute(new ExtensionToolCall("plugin__do-anything__da_lint",
-                    "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\",\"allowWeaken\":\"intentional contract update\",\"humanApproved\":true}"));
-            Assert.assertTrue(approved, approved.contains("[do-anything lint] OK"));
-            Assert.assertTrue(approved, approved.contains("\"acknowledged_reason\":\"intentional contract update\""));
-            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "weak.yaml", "--against", "base.yaml",
-                    "--allow-weaken", "intentional contract update"), recorded.get(1));
 
             String againstOnRun = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
                     "{\"target\":\"weak.yaml\",\"against\":\"base.yaml\"}"));
@@ -342,6 +342,12 @@ public class DoAnythingExtensionTest {
             String startOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
                     "{\"action\":\"start\"}"));
             Assert.assertTrue(startOut, startOut.contains("[do-anything session] OK · start · s-42"));
+            java.util.Map<String, Object> startJson = DoAnythingJson.parseObjectOrEmpty(startOut.substring(startOut.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Boolean.TRUE, startJson.get("active"));
+            List<Object> startHints = DoAnythingJson.asList(startJson.get("hints"));
+            Assert.assertEquals(1, startHints.size());
+            Assert.assertEquals("open_da_session", DoAnythingJson.asMap(startHints.get(0)).get("action"));
+            Assert.assertEquals("s-42", DoAnythingJson.asMap(startHints.get(0)).get("sessionId"));
 
             String stepOut = executor.execute(new ExtensionToolCall("plugin__do-anything__da_session",
                     "{\"action\":\"step\",\"sessionId\":\"s-42\",\"step\":\"cli.run: { cmd: echo hi }\"}"));
@@ -711,6 +717,7 @@ public class DoAnythingExtensionTest {
             Assert.assertTrue(pauseOut, pauseOut.contains("Session paused for human takeover: human takeover"));
             java.util.Map<String, Object> pauseJson = DoAnythingJson.parseObjectOrEmpty(pauseOut.substring(pauseOut.indexOf("JSON: ") + 6));
             Assert.assertEquals(Boolean.TRUE, pauseJson.get("pausedForHuman"));
+            Assert.assertEquals("human takeover", pauseJson.get("pausedReason"));
             Assert.assertEquals("s-42", pauseJson.get("sessionId"));
             Assert.assertEquals(Boolean.TRUE, pauseJson.get("active"));
             Assert.assertEquals("tmp/sess", pauseJson.get("sessionsDir"));
@@ -771,6 +778,152 @@ public class DoAnythingExtensionTest {
     }
 
     @Test
+    public void listVarsAndSlashVarsRedactSecretsInBothViewsAndJsonTrailer() throws Exception {
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                return DoAnythingClient.ExecResult.ok(1,
+                        "{\"ok\":false,\"summary\":{\"cases\":1,\"cases_passed\":0,\"cases_failed\":1,\"cases_errored\":0,\"steps\":1,\"steps_passed\":0,\"duration_ms\":5},"
+                                + "\"cases\":[{\"file\":\"cases/login.yaml\",\"name\":\"login\",\"status\":\"failed\",\"duration_ms\":5,"
+                                + "\"steps\":[{\"name\":\"login\",\"status\":\"failed\",\"assertions\":[{\"path\":\"$.body.password\","
+                                + "\"comparison\":\"equals\",\"expected\":\"SUPERSECRETVARVALUE\",\"actual\":\"HUNTER2-SLASH-SECRET\",\"passed\":false}]}]}]}",
+                        "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+            ExtensionCommandHandler handler = registry.snapshot().getCommandHandlers().get("da");
+
+            // F1: list-form vars and /da --var must be redacted in both the visual card and the JSON trailer.
+            String listVars = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"target\":\"cases/login.yaml\",\"vars\":[\"password=SUPERSECRETVARVALUE\"]}"));
+            Assert.assertFalse("F1: list-form vars secret must be redacted: " + listVars, listVars.contains("SUPERSECRETVARVALUE"));
+            Assert.assertTrue(listVars, listVars.contains("***"));
+
+            String slashVars = handler.handle(new ExtensionCommandRequest("da",
+                    "run cases/login.yaml --var password=HUNTER2-SLASH-SECRET"));
+            Assert.assertFalse("F1: slash --var secret must be redacted: " + slashVars, slashVars.contains("HUNTER2-SLASH-SECRET"));
+            Assert.assertTrue(slashVars, slashVars.contains("***"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void sessionReplayListVarsRedactSecrets() throws Exception {
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"session_id\":\"s-42\",\"case_name\":\"erp_sync\",\"replayed_steps\":2,\"healed_steps\":0,"
+                                + "\"session_alive\":true,\"saved_vars\":{\"note\":\"REPLAY-SECRET-TOKEN-9\"}}", "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_session");
+            ExtensionToolExecutor sessionExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_session");
+            String out = sessionExec.execute(new ExtensionToolCall("plugin__do-anything__da_session",
+                    "{\"action\":\"replay\",\"sessionId\":\"s-42\",\"casePath\":\"cases/erp.yaml\",\"vars\":[\"apiToken=REPLAY-SECRET-TOKEN-9\"]}"));
+            Assert.assertFalse("F1: replay list-form vars secret must be redacted: " + out, out.contains("REPLAY-SECRET-TOKEN-9"));
+            Assert.assertTrue(out, out.contains("***"));
+            java.util.Map<String, Object> parsed = DoAnythingJson.parseObjectOrEmpty(out.substring(out.indexOf("JSON: ") + 6));
+            Assert.assertEquals(Boolean.TRUE, parsed.get("sessionAlive"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void redactionPreservesJsonTrailerStructureForSecretEqualLiterals() throws Exception {
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                return DoAnythingClient.ExecResult.ok(0,
+                        "{\"ok\":true,\"summary\":{\"cases\":1,\"cases_passed\":1,\"cases_failed\":0,\"cases_errored\":0,\"steps\":1,\"steps_passed\":1,\"duration_ms\":5},"
+                                + "\"cases\":[{\"file\":\"cases/c.yaml\",\"name\":\"password_case\",\"status\":\"passed\",\"duration_ms\":12,"
+                                + "\"steps\":[{\"name\":\"check\",\"status\":\"passed\",\"assertions\":[{\"path\":\"$.flag\","
+                                + "\"comparison\":\"equals\",\"expected\":\"false\",\"actual\":\"password-val\",\"passed\":false}]}]}]}", "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+            String out = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"target\":\"cases/c.yaml\",\"vars\":{\"password\":\"false\"}}"));
+            String trailer = out.substring(out.indexOf("JSON: ") + 6);
+            java.util.Map<String, Object> parsed = DoAnythingJson.tryParseObject(trailer);
+            Assert.assertNotNull("F2: JSON trailer must stay valid after redaction: " + trailer, parsed);
+            Assert.assertEquals(Boolean.TRUE, parsed.get("ok"));
+            Assert.assertEquals(Long.valueOf(0), parsed.get("exitCode"));
+            Assert.assertEquals("run", parsed.get("mode"));
+            Assert.assertEquals(Boolean.FALSE, parsed.get("allowAi"));
+            Assert.assertEquals("full", parsed.get("coverageScope"));
+            // The human-readable line still masks the secret, while the trailer only masks JSON string values.
+            List<Object> assertions = DoAnythingJson.asList(parsed.get("assertions"));
+            Assert.assertEquals(1, assertions.size());
+            Assert.assertEquals("\"***\"", DoAnythingJson.asMap(assertions.get(0)).get("expected"));
+            Assert.assertEquals("\"password-val\"", DoAnythingJson.asMap(assertions.get(0)).get("actual"));
+            Assert.assertFalse("F2: secret literal must be gone from the trailer", trailer.contains("\"false\""));
+            Assert.assertTrue("F2: trailer literals must not be rewritten: " + trailer, trailer.contains("\"allowAi\":false"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
+    public void assertionsCompleteBeyondVisibleCaseLimitAndBundleHintsEmitWithoutRecordDir() throws Exception {
+        StringBuilder casesJson = new StringBuilder();
+        for (int i = 0; i < 12; i++) {
+            if (i > 0) {
+                casesJson.append(',');
+            }
+            casesJson.append("{\"file\":\"cases/c").append(i).append(".yaml\",\"name\":\"case").append(i)
+                    .append("\",\"status\":\"failed\",\"duration_ms\":1,\"bundle\":\".da/failures/1/").append(i).append("-case").append(i)
+                    .append("\",\"steps\":[{\"name\":\"check\",\"status\":\"failed\",\"assertions\":[{\"path\":\"$.size\",")
+                    .append("\"comparison\":\"equals\",\"expected\":").append(i).append(",\"actual\":99,\"passed\":false}]}]}");
+        }
+        final String failJson = "{\"ok\":false,\"summary\":{\"cases\":12,\"cases_passed\":0,\"cases_failed\":12,"
+                + "\"cases_errored\":0,\"steps\":12,\"steps_passed\":0,\"duration_ms\":12},\"cases\":[" + casesJson + "]}";
+        final List<List<String>> recorded = new ArrayList<List<String>>();
+        DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
+            @Override
+            public DoAnythingClient.ExecResult run(List<String> command, File workDir, int timeoutSec) {
+                recorded.add(new ArrayList<String>(command));
+                return DoAnythingClient.ExecResult.ok(1, failJson, "");
+            }
+        });
+        try {
+            ExtensionRegistry registry = ExtensionRegistry.of(new DoAnythingExtension()).enable("do-anything")
+                    .exposeTool("plugin__do-anything__da_run");
+            ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
+            String out = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                    "{\"target\":\"cases\",\"noBundle\":true}"));
+            java.util.Map<String, Object> parsed = DoAnythingJson.parseObjectOrEmpty(out.substring(out.indexOf("JSON: ") + 6));
+            List<Object> assertions = DoAnythingJson.asList(parsed.get("assertions"));
+            Assert.assertEquals("F3: all 12 failing assertion rows must be emitted", 12, assertions.size());
+            Assert.assertEquals("case11", DoAnythingJson.asMap(assertions.get(11)).get("case"));
+            Assert.assertEquals("1 check", DoAnythingJson.asMap(assertions.get(11)).get("step"));
+            Assert.assertTrue(out, out.contains("... +4 more cases"));
+            List<Object> bundles = DoAnythingJson.asList(parsed.get("bundles"));
+            Assert.assertEquals(12, bundles.size());
+            Assert.assertTrue("--no-bundle must be forwarded verbatim", recorded.get(0).contains("--no-bundle"));
+            Assert.assertFalse("recordDir was not requested", recorded.get(0).contains("--record"));
+            List<Object> hints = DoAnythingJson.asList(parsed.get("hints"));
+            Assert.assertEquals("F5: bundle hints must be emitted without recordDir", 12, hints.size());
+            Assert.assertEquals("open_file", DoAnythingJson.asMap(hints.get(0)).get("action"));
+            Assert.assertEquals(".da/failures/1/0-case0", DoAnythingJson.asMap(hints.get(0)).get("path"));
+            Assert.assertEquals("open_file", DoAnythingJson.asMap(hints.get(11)).get("action"));
+            Assert.assertEquals(".da/failures/1/11-case11", DoAnythingJson.asMap(hints.get(11)).get("path"));
+        } finally {
+            DoAnythingClient.resetCommandRunnerForTest();
+        }
+    }
+
+    @Test
     public void slashCommandForwardsNewSelectorsAndGuardsAllowWeaken() throws Exception {
         final List<List<String>> recorded = new ArrayList<List<String>>();
         DoAnythingClient.setCommandRunnerForTest(new DoAnythingClient.CommandRunner() {
@@ -803,11 +956,10 @@ public class DoAnythingExtensionTest {
             Assert.assertTrue(unapproved, unapproved.contains("\"error\":\"human_approval_required\""));
             Assert.assertEquals(1, recorded.size());
 
-            String approved = handler.handle(new ExtensionCommandRequest("da",
+            String refused = handler.handle(new ExtensionCommandRequest("da",
                     "lint cases --against base.yaml --allow-weaken \"contract change\" --human-approved"));
-            Assert.assertTrue(approved, approved.contains("[do-anything lint] OK"));
-            Assert.assertEquals(Arrays.asList("da", "--output", "json", "lint", "cases", "--against", "base.yaml",
-                    "--allow-weaken", "contract change"), recorded.get(1));
+            Assert.assertTrue(refused, refused.contains("\"error\":\"human_approval_required\""));
+            Assert.assertEquals("Slash command must never forward --allow-weaken or spawn da", 1, recorded.size());
         } finally {
             DoAnythingClient.resetCommandRunnerForTest();
         }
@@ -848,6 +1000,10 @@ public class DoAnythingExtensionTest {
             Assert.assertTrue(entry.contains("open_in_preview"));
             Assert.assertTrue(entry.contains("open_da_session"));
             Assert.assertTrue(entry.contains("allowAi"));
+            Assert.assertTrue(entry.contains("fieldsByTool"));
+            Assert.assertTrue(entry.contains("0.3.14, 0.3.15"));
+            Assert.assertFalse("Registry must not claim a single verified version range without a real run",
+                    entry.contains("\"verifiedCli\": \"0.3.14-0.3.15\""));
         }
         String pom = new String(java.nio.file.Files.readAllBytes(new File("pom.xml").toPath()), "UTF-8");
         Assert.assertFalse("Plugin must never depend on ai4j-harness", pom.contains("ai4j-harness"));
@@ -874,6 +1030,11 @@ public class DoAnythingExtensionTest {
                     + "  - cli.run:\n      command: cmd\n      args: [\"/c\", \"echo ok\"]\n    expect:\n"
                     + "      - path: \"$.exit_code\"\n        equals: 0\n");
             fw.close();
+            java.io.FileWriter vw = new java.io.FileWriter(new File(cases, "varprobe.yaml"), false);
+            vw.write("name: var_probe\nvars:\n  password: \"default-value\"\nsteps:\n"
+                    + "  - cli.run:\n      command: cmd\n      args: [\"/c\", \"echo ${password}\"]\n    expect:\n"
+                    + "      - path: \"$.stdout\"\n        equals: \"wrong-value\"\n");
+            vw.close();
             java.io.FileWriter cfg = new java.io.FileWriter(new File(tmpDir, "da.yaml"), false);
             cfg.write("version: 1\nprojects:\n  demo:\n    paths:\n      - cases\n    layer: api\n");
             cfg.close();
@@ -884,7 +1045,8 @@ public class DoAnythingExtensionTest {
                         .enable("do-anything")
                         .exposeTool("plugin__do-anything__da_run")
                         .exposeTool("plugin__do-anything__da_lint")
-                        .exposeTool("plugin__do-anything__da_report");
+                        .exposeTool("plugin__do-anything__da_report")
+                        .exposeTool("plugin__do-anything__da_session");
                 ExtensionToolExecutor runExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_run");
                 ExtensionToolExecutor lintExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_lint");
                 ExtensionToolExecutor reportExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_report");
@@ -923,6 +1085,28 @@ public class DoAnythingExtensionTest {
                                 + "\"outPath\":\"" + escapeJson(new File(tmpDir, "report.html").getAbsolutePath()) + "\"}"));
                 Assert.assertTrue(reportOut, reportOut.contains("[do-anything report] OK"));
                 Assert.assertTrue(reportOut, reportOut.contains("open_in_preview"));
+
+                // F1 real-CLI probe: da echoes the --var value in args/actual; the plugin must mask it.
+                String varOut = runExec.execute(new ExtensionToolCall("plugin__do-anything__da_run",
+                        "{\"workDir\":\"" + escapeJson(tmpDir.getAbsolutePath()) + "\","
+                                + "\"target\":\"cases/varprobe.yaml\",\"vars\":[\"password=REAL-SECRET-VAR-7\"]}"));
+                Assert.assertTrue(varOut, varOut.contains("[do-anything] FAIL"));
+                Assert.assertFalse("F1: real da --var echo must be redacted: " + varOut, varOut.contains("REAL-SECRET-VAR-7"));
+                Assert.assertTrue(varOut, varOut.contains("***"));
+                java.util.Map<String, Object> varJson = DoAnythingJson.tryParseObject(varOut.substring(varOut.indexOf("JSON: ") + 6));
+                Assert.assertNotNull("F1: redacted real trailer must stay parseable: " + varOut, varJson);
+                Assert.assertEquals(Boolean.FALSE, varJson.get("ok"));
+
+                // F4 real-CLI probe: `da session start` returns session_id and the plugin marks it active with a hint.
+                ExtensionToolExecutor sessionExec = registry.snapshot().getToolExecutors().get("plugin__do-anything__da_session");
+                Assert.assertNotNull(sessionExec);
+                String startOut = sessionExec.execute(new ExtensionToolCall("plugin__do-anything__da_session",
+                        "{\"action\":\"start\",\"workDir\":\"" + escapeJson(tmpDir.getAbsolutePath()) + "\"}"));
+                Assert.assertTrue(startOut, startOut.contains("[do-anything session] OK · start"));
+                java.util.Map<String, Object> startJson = DoAnythingJson.parseObjectOrEmpty(startOut.substring(startOut.indexOf("JSON: ") + 6));
+                Assert.assertEquals(Boolean.TRUE, startJson.get("active"));
+                Assert.assertNotNull(startJson.get("sessionId"));
+                Assert.assertEquals("open_da_session", DoAnythingJson.asMap(DoAnythingJson.asList(startJson.get("hints")).get(0)).get("action"));
             } finally {
                 if (oldProp == null) {
                     System.clearProperty(DoAnythingClient.BIN_PROP);
@@ -1022,14 +1206,16 @@ public class DoAnythingExtensionTest {
     public void toolSchemasExposeSelectorAndGuardProperties() throws Exception {
         String raw = DoAnythingExtension.runToolSpec().getInputSchema();
         for (String field : new String[]{"config", "project", "suite", "layer", "tag", "skipTag", "jobs", "bail",
-                "summaryMd", "reportLink", "allowAi", "against", "allowWeaken", "humanApproved", "model"}) {
+                "summaryMd", "reportLink", "allowAi", "against", "allowWeaken", "model"}) {
             Assert.assertTrue("run schema missing " + field, raw.contains("\"" + field + "\":"));
         }
+        Assert.assertFalse("F6: tools must not advertise a caller-supplied humanApproved flag", raw.contains("\"humanApproved\""));
         String lintRaw = DoAnythingExtension.lintToolSpec().getInputSchema();
         for (String field : new String[]{"target", "config", "project", "suite", "layer", "tag", "skipTag",
-                "against", "allowWeaken", "humanApproved", "vars", "varsFile"}) {
+                "against", "allowWeaken", "vars", "varsFile"}) {
             Assert.assertTrue("lint schema missing " + field, lintRaw.contains("\"" + field + "\":"));
         }
+        Assert.assertFalse("F6: lint schema must not advertise a caller-supplied humanApproved flag", lintRaw.contains("\"humanApproved\""));
         String reportRaw = DoAnythingExtension.reportToolSpec().getInputSchema();
         Assert.assertTrue(reportRaw.contains("\"summaryMd\":"));
         Assert.assertTrue(reportRaw.contains("\"reportLink\":"));
